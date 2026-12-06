@@ -1,0 +1,8 @@
+{% extends "base.html" %}{% block title %}New password{% endblock %}{% block main_class %}narrow{% endblock %}
+{% block body %}<div class="card"><h1>Choose a new password</h1>
+<div class="hint"><b>Password rules</b><ul><li>At least {{ min_len }} characters</li><li>Not the same as your username</li></ul></div>
+{% if error %}<div class="msg error" role="alert" style="margin-top:16px">{{ error }}</div>{% endif %}
+<form method="post">{% include "_csrf.html" %}
+<label for="n">New password</label><input id="n" name="new" type="password" autocomplete="new-password" minlength="{{ min_len }}" required autofocus>
+<label for="a">New password again</label><input id="a" name="again" type="password" autocomplete="new-password" required>
+<button class="wide">Save new password</button></form></div>{% endblock %}

@@ -1,0 +1,8 @@
+{% extends "base.html" %}{% block title %}Log in{% endblock %}{% block main_class %}narrow{% endblock %}
+{% block body %}<div class="card"><h1>Log in</h1>
+{% if error %}<div class="msg error" role="alert">{{ error }}</div>{% endif %}
+<form method="post">{% include "_csrf.html" %}
+<label for="u">Username</label><input id="u" name="username" type="text" autocomplete="username" autocapitalize="none" required autofocus>
+<label for="p">Password</label><input id="p" name="password" type="password" autocomplete="current-password" required>
+<button class="wide">Log in</button></form>
+<p><a href="{{ url_for('auth.forgot') }}">I forgot my password</a></p></div>{% endblock %}

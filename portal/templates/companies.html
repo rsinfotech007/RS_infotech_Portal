@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% block title %}Companies{% endblock %}
+{% block body %}<h1>Client companies</h1><p><a class="btn" href="{{ url_for('admin.company_new') }}">Add a client company</a></p>
+<div class="card"><table class="stack"><thead><tr><th>Company</th><th>Apps</th><th>People</th><th></th></tr></thead><tbody>
+{% for c in pg['items'] %}<tr><td data-l="Company"><b>{{ c.name }}</b></td><td data-l="Apps">{% for a in c.apps %}<span class="tag">{{ a.name }}</span> {% else %}<span class="muted">none</span>{% endfor %}</td>
+<td data-l="People"><a href="{{ url_for('admin.users', company=c.id) }}">{{ counts.get(c.id, 0) }}</a></td><td><a class="btn alt" href="{{ url_for('admin.company_edit', cid=c.id) }}">Manage</a></td></tr>
+{% else %}<tr><td colspan="4">No companies yet. Press “Add a client company”.</td></tr>{% endfor %}</tbody></table>
+{% set extra = '' %}{% include "_pager.html" %}</div>{% endblock %}

@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% block title %}Two-step login{% endblock %}{% block main_class %}narrow{% endblock %}
+{% block body %}<div class="card"><h1>Two-step login</h1>
+{% if error %}<div class="msg error" role="alert">{{ error }}</div>{% endif %}
+{% if setup %}<p class="hint">First time: open an authenticator app on your phone (for example Google Authenticator), choose “enter a setup key”, and type this key:</p>
+<div class="secret">{{ setup.secret }}</div><p class="muted">Then type the 6-digit code the app shows.</p>{% else %}<p>Type the 6-digit code from the authenticator app on your phone.</p>{% endif %}
+<form method="post">{% include "_csrf.html" %}<label for="c">6-digit code</label><input id="c" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required autofocus>
+<button class="wide">Continue</button></form></div>{% endblock %}

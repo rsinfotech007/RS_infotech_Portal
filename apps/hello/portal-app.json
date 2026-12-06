@@ -1,0 +1,1 @@
+{"name": "Hello (sample)", "slug": "hello", "entry": "hello_app:application", "requirements": "requirements.txt", "db_prefix": "hello_"}

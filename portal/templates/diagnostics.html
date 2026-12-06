@@ -1,0 +1,6 @@
+{% extends "base.html" %}{% block title %}Diagnostics{% endblock %}
+{% block body %}<h1>Diagnostics</h1><div class="card">
+<form method="post">{% include "_csrf.html" %}<p>Checks that the server is ready. It takes up to a minute.</p><button>Run the checks now</button></form></div>
+{% if results %}<div class="card"><table class="stack"><thead><tr><th>Check</th><th>Result</th><th>What it means</th></tr></thead><tbody>
+{% for r in results %}<tr><td data-l="Check"><b>{{ r.name }}</b></td><td data-l="Result">{% if r.ok is none %}<span class="tag">Info</span>{% elif r.ok %}<span class="tag on">Pass</span>{% else %}<span class="tag off">Fail</span>{% endif %}</td>
+<td data-l="Meaning">{{ r.meaning }}<br><span class="muted">{{ r.detail }}</span></td></tr>{% endfor %}</tbody></table></div>{% endif %}{% endblock %}

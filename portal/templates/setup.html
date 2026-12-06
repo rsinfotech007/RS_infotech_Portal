@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block title %}First-time setup{% endblock %}{% block main_class %}narrow{% endblock %}
+{% block body %}<div class="card"><h1>First-time setup</h1><p>Create the first administrator.</p>
+{% if error %}<div class="msg error" role="alert">{{ error }}</div>{% endif %}
+<form method="post">{% include "_csrf.html" %}
+<label for="t">Setup code (SETUP_TOKEN from the .env file)</label><input id="t" name="setup_token" type="password" required>
+<label for="u">Username</label><input id="u" name="username" type="text" autocapitalize="none" required>
+<label for="e">Email address</label><input id="e" name="email" type="email" required>
+<label for="p">Password (at least {{ min_len }} characters)</label><input id="p" name="password" type="password" autocomplete="new-password" required>
+<label for="a">Password again</label><input id="a" name="again" type="password" autocomplete="new-password" required>
+<button class="wide">Create administrator</button></form></div>{% endblock %}

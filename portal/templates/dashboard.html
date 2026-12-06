@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% block title %}Home{% endblock %}
+{% block body %}<h1>Welcome</h1>
+{% if smtp_missing %}<div class="msg error">Email is not set up yet, so “I forgot my password” cannot send emails. <a href="{{ url_for('admin.settings') }}">Set it up</a></div>{% endif %}
+<div class="grid">
+<a class="tile" href="{{ url_for('admin.companies') }}"><span class="stat">{{ counts.companies }}</span><br>Client companies</a>
+<a class="tile" href="{{ url_for('admin.users') }}"><span class="stat">{{ counts.users }}</span><br>People with accounts</a>
+<a class="tile" href="{{ url_for('admin.apps') }}"><span class="stat">{{ counts.apps }}</span><br>Applications</a></div>
+<p><a class="btn" href="{{ url_for('admin.company_new') }}">Add a client company</a><a class="btn" href="{{ url_for('admin.user_new') }}">Add a person</a></p>
+<div class="card"><h2>Latest activity</h2>
+<table class="stack"><tbody>{% for r in recent %}<tr><td data-l="When">{{ r.at.strftime('%d %b %H:%M') }}</td><td data-l="Who">{{ r.actor }}</td><td data-l="What">{{ r.action }} {{ r.detail }}</td></tr>{% else %}<tr><td>Nothing yet.</td></tr>{% endfor %}</tbody></table>
+<a href="{{ url_for('admin.activity') }}">See all activity</a></div>{% endblock %}

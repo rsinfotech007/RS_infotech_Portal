@@ -1,0 +1,17 @@
+{% extends "base.html" %}{% block title %}{{ u.username }}{% endblock %}
+{% macro act(name, label, confirm, cls='alt') %}<form method="post" action="{{ url_for('admin.user_action', uid=u.id, action=name) }}" style="display:inline">{% include "_csrf.html" %}<button class="btn {{ cls }}" {% if confirm %}data-confirm="{{ confirm }}"{% endif %}>{{ label }}</button></form>{% endmacro %}
+{% block body %}<h1>{{ u.username }}</h1>
+<div class="card"><p>Email: <b>{{ u.email or '—' }}</b><br>Company: <b>{{ u.company.name if u.company else '—' }}</b><br>
+Type: <b>{{ 'Administrator' if u.role == 'admin' else 'Client user' }}</b><br>Last login: <b>{{ u.last_login_at.strftime('%d %b %Y %H:%M') if u.last_login_at else 'Never' }}</b><br>
+Wrong passwords since last good login: <b>{{ u.failed_count }}</b></p>
+{% if u.disabled %}<span class="tag off">Switched off</span>{% elif u.must_change_password %}<span class="tag">Must choose a password</span>{% else %}<span class="tag on">Working</span>{% endif %}</div>
+<div class="card"><h2>What do you want to do?</h2>
+{{ act('reset', 'Give a new password', 'Make a new temporary password for ' ~ u.username ~ '? The old password stops working and they are logged out.') }}
+{{ act('toggle', 'Switch on' if u.disabled else 'Switch off', ('Switch ' ~ u.username ~ ' off? They will be logged out and cannot log in.') if not u.disabled else '') }}
+{{ act('logout-everywhere', 'Log out everywhere', 'Log ' ~ u.username ~ ' out on every phone and computer?') }}
+{% if u.role == 'admin' and two_step %}{{ act('reset-2fa', 'Reset two-step code', 'Reset the two-step phone code for ' ~ u.username ~ '?') }}{% endif %}
+{{ act('delete', 'Remove this person', 'Remove ' ~ u.username ~ ' for good? This cannot be undone.', 'danger') }}</div>
+{% if u.role == 'user' %}<div class="card"><h2>Move to another company</h2><form method="post" action="{{ url_for('admin.user_action', uid=u.id, action='move') }}">{% include "_csrf.html" %}
+<select name="company_id" aria-label="Company">{% for c in companies %}<option value="{{ c.id }}" {{ 'selected' if c.id == u.company_id }}>{{ c.name }}</option>{% endfor %}</select>
+<button data-confirm="Move {{ u.username }} to the chosen company? They will see that company's data.">Move</button></form></div>{% endif %}
+<a class="btn alt" href="{{ url_for('admin.users') }}">Back to the list</a>{% endblock %}

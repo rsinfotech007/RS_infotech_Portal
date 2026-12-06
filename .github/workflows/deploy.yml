@@ -1,0 +1,55 @@
+name: Deploy portal
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-portal
+  cancel-in-progress: true
+
+jobs:
+  test-and-deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Install
+        run: pip install -r requirements-dev.txt
+      - name: Lint (syntax check)
+        run: python -m compileall -q portal apps tests migrations passenger_wsgi.py
+      - name: Test
+        run: python -m pytest -q
+
+      - name: Prepare SSH
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/id_deploy && chmod 600 ~/.ssh/id_deploy
+          ssh-keyscan -p "${{ secrets.SSH_PORT }}" "${{ secrets.SSH_HOST }}" >> ~/.ssh/known_hosts
+      - name: Upload files (rsync)
+        # Files excluded here are also protected from --delete: .env, tmp/, and apps downloaded later (Phase 2).
+        run: |
+          rsync -az --delete -e "ssh -i ~/.ssh/id_deploy -p ${{ secrets.SSH_PORT }}" \
+            --include='/apps/hello/***' --exclude='/apps/*' \
+            --exclude='.git/' --exclude='.github/' --exclude='.venv/' --exclude='tests/' --exclude='docs/' \
+            --exclude='__pycache__/' --exclude='.pytest_cache/' --exclude='.env' --exclude='tmp/' --exclude='*.md' \
+            ./ "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:${{ secrets.DEPLOY_PATH }}/"
+      - name: Install packages, migrate database, restart
+        run: |
+          ssh -i ~/.ssh/id_deploy -p "${{ secrets.SSH_PORT }}" "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}" bash -s <<'REMOTE'
+          set -euo pipefail
+          cd "${{ secrets.DEPLOY_PATH }}"
+          # cPanel keeps the app's virtualenv at ~/virtualenv/<app folder>/<python version>/
+          ACT=$(ls -d "$HOME/virtualenv/${PWD#$HOME/}"/*/bin/activate | head -n 1)
+          source "$ACT"
+          pip install -q -r requirements.txt
+          alembic upgrade head
+          mkdir -p tmp && touch tmp/restart.txt
+          REMOTE

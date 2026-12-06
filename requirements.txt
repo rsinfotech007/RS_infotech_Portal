@@ -1,0 +1,7 @@
+Flask>=3.0,<4
+SQLAlchemy>=2.0,<3
+alembic>=1.13,<2
+PyMySQL>=1.1,<2
+argon2-cffi>=23.1
+cryptography>=42
+pyotp>=2.9

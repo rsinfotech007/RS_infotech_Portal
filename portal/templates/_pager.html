@@ -1,0 +1,1 @@
+{% if pg.pages > 1 %}<p class="pager">{% if pg.page > 1 %}<a class="btn alt" href="?{{ extra }}page={{ pg.page - 1 }}">← Earlier</a>{% endif %}<span>Page {{ pg.page }} of {{ pg.pages }}</span>{% if pg.page < pg.pages %}<a class="btn alt" href="?{{ extra }}page={{ pg.page + 1 }}">Next →</a>{% endif %}</p>{% endif %}

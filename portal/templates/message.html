@@ -1,0 +1,2 @@
+{% extends "base.html" %}{% block main_class %}narrow{% endblock %}
+{% block body %}<div class="card"><h1>{{ title }}</h1><p>{{ text }}</p><p><a class="btn" href="{{ url_for('auth.index') }}">Go to the start page</a></p></div>{% endblock %}

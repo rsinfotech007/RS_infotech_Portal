@@ -1,0 +1,274 @@
+"""Admin screens. Every action is a POST with CSRF, audited, and answered with a plain message."""
+import re
+
+from flask import Blueprint, abort, current_app, flash, g, redirect, render_template, request, url_for
+from sqlalchemy import func, select
+
+from . import diagnostics, security, services
+from .db import Session
+from .models import App, AuditLog, Company, User
+
+bp = Blueprint("admin", __name__, url_prefix="/admin")
+
+
+@bp.before_request
+def require_admin():
+    if not g.user:
+        return redirect(url_for("auth.admin_login"))
+    if g.user.must_change_password:
+        return redirect(url_for("auth.change_password_admin"))
+
+
+def page():
+    try:
+        return int(request.args.get("page", 1))
+    except ValueError:
+        return 1
+
+
+def back(endpoint="admin.dashboard", **kw):
+    return redirect(url_for(endpoint, **kw))
+
+
+def ok(msg):
+    flash(msg, "ok")
+
+
+def bad(msg):
+    flash(msg, "error")
+
+
+def slip(user, password, heading):
+    return render_template("secret.html", u=user, password=password, heading=heading,
+                           login_url=current_app.config["PORTAL_URL"] + ("/admin/login" if user.role == "admin" else "/login"))
+
+
+@bp.route("/")
+def dashboard():
+    counts = {n: Session.scalar(select(func.count()).select_from(m)) for n, m in (("companies", Company), ("users", User), ("apps", App))}
+    recent = Session.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(5)).all()
+    return render_template("dashboard.html", counts=counts, recent=recent, smtp_missing=not services.get_setting("smtp_host"))
+
+
+# ---- companies -------------------------------------------------------------
+@bp.route("/companies")
+def companies():
+    stmt = select(Company).order_by(Company.name)
+    pg = services.paginate(stmt, page())
+    counts = dict(Session.execute(select(User.company_id, func.count()).group_by(User.company_id)).all())
+    return render_template("companies.html", pg=pg, counts=counts)
+
+
+def _apply_apps(company):
+    ids = [int(i) for i in request.form.getlist("apps") if i.isdigit()]
+    company.apps = Session.scalars(select(App).where(App.id.in_(ids))).all() if ids else []
+
+
+@bp.route("/companies/new", methods=["GET", "POST"])
+def company_new():
+    services.sync_apps()
+    all_apps = Session.scalars(select(App).order_by(App.name)).all()
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()[:120]
+        if not name:
+            bad("Please type the company name.")
+        elif Session.scalar(select(Company).where(Company.name == name)):
+            bad("A company with that name already exists.")
+        else:
+            c = Company(name=name)
+            _apply_apps(c)
+            Session.add(c)
+            Session.commit()
+            services.audit("company_created", name)
+            ok(f"The company “{name}” was added.")
+            return back("admin.company_edit", cid=c.id)
+    return render_template("company_form.html", c=None, all_apps=all_apps, chosen=set())
+
+
+@bp.route("/companies/<int:cid>", methods=["GET", "POST"])
+def company_edit(cid):
+    c = Session.get(Company, cid) or abort404()
+    all_apps = Session.scalars(select(App).order_by(App.name)).all()
+    if request.method == "POST":
+        name = request.form.get("name", "").strip()[:120]
+        clash = Session.scalar(select(Company).where(Company.name == name, Company.id != cid))
+        if not name or clash:
+            bad("Please type a company name that is not used by another company.")
+        else:
+            c.name = name
+            _apply_apps(c)
+            Session.commit()
+            services.audit("company_updated", f"{name}: apps {', '.join(a.slug for a in c.apps) or 'none'}")
+            ok("Saved.")
+            return back("admin.company_edit", cid=cid)
+    users = Session.scalars(select(User).where(User.company_id == cid).order_by(User.username).limit(25)).all()
+    return render_template("company_form.html", c=c, all_apps=all_apps, chosen={a.id for a in c.apps}, users=users)
+
+
+def abort404():
+    abort(404)
+
+
+# ---- users -----------------------------------------------------------------
+@bp.route("/users")
+def users():
+    stmt = select(User).order_by(User.username)
+    cid = request.args.get("company", type=int)
+    if cid:
+        stmt = stmt.where(User.company_id == cid)
+    return render_template("users.html", pg=services.paginate(stmt, page()), cid=cid)
+
+
+@bp.route("/users/new", methods=["GET", "POST"])
+def user_new():
+    companies_ = Session.scalars(select(Company).order_by(Company.name)).all()
+    if request.method == "POST":
+        f = request.form
+        username = f.get("username", "").strip().lower()[:64]
+        role = "admin" if f.get("role") == "admin" else "user"
+        cid = f.get("company_id", type=int) if role == "user" else None
+        email = f.get("email", "").strip()[:190]
+        if not re.fullmatch(r"[a-z0-9._@-]{3,64}", username):
+            bad("The username needs 3 or more letters or numbers (no spaces).")
+        elif not email or "@" not in email:
+            bad("Please type an email address. It is used if the person forgets the password.")
+        elif Session.scalar(select(User).where(User.username == username)):
+            bad("That username is already taken.")
+        elif role == "user" and not Session.get(Company, cid or 0):
+            bad("Please choose the company this person works for.")
+        else:
+            pw = security.temp_password()
+            u = User(username=username, email=email, role=role, company_id=cid, must_change_password=True,
+                     password_hash=security.hash_password(pw))
+            Session.add(u)
+            Session.commit()
+            services.audit("user_created", f"{username} ({role})")
+            return slip(u, pw, "New account created")
+    return render_template("user_form.html", companies=companies_, cid=request.args.get("company", type=int))
+
+
+@bp.route("/users/<int:uid>")
+def user_view(uid):
+    u = Session.get(User, uid) or abort404()
+    return render_template("user_view.html", u=u, companies=Session.scalars(select(Company).order_by(Company.name)).all(),
+                           two_step=services.get_setting("admin_2fa") == "1")
+
+
+@bp.post("/users/<int:uid>/<action>")
+def user_action(uid, action):
+    u = Session.get(User, uid) or abort404()
+    me = g.user
+    if action == "reset":
+        pw = security.temp_password()
+        u.password_hash = security.hash_password(pw)
+        u.must_change_password = True
+        u.session_version += 1
+        u.failed_count = 0
+        services.clear_failures(u.username)
+        Session.commit()
+        services.audit("password_given", f"new temporary password for {u.username}")
+        return slip(u, pw, "New password created")
+    if action == "toggle":
+        if not u.disabled and u.role == "admin" and (u.id == me.id or services.active_admin_count() <= 1):
+            bad("You cannot switch off the last working administrator, or yourself.")
+        else:
+            u.disabled = not u.disabled
+            u.session_version += 1
+            Session.commit()
+            services.audit("user_disabled" if u.disabled else "user_enabled", u.username)
+            ok(f"{u.username} is now {'switched off' if u.disabled else 'switched on'}.")
+    elif action == "logout-everywhere":
+        u.session_version += 1
+        Session.commit()
+        services.audit("logout_everywhere", u.username)
+        ok(f"{u.username} was logged out on every device.")
+        if u.id == me.id:
+            g.sess_clear = True
+            return redirect(url_for("auth.admin_login"))
+    elif action == "move":
+        cid = request.form.get("company_id", type=int)
+        if u.role != "user" or not Session.get(Company, cid or 0):
+            bad("Please choose a company.")
+        else:
+            u.company_id = cid
+            Session.commit()
+            services.audit("user_moved", f"{u.username} to company {cid}")
+            ok("Moved to the other company.")
+    elif action == "reset-2fa":
+        u.totp_secret, u.totp_confirmed = None, False
+        Session.commit()
+        services.audit("two_step_reset", u.username)
+        ok("The two-step code was reset. It will be set up again at the next login.")
+    elif action == "delete":
+        total_admins = Session.scalar(select(func.count()).where(User.role == "admin"))
+        if u.role == "admin" and (total_admins <= 1 or (not u.disabled and services.active_admin_count() <= 1)):
+            bad("This is the last administrator and cannot be removed.")
+        elif u.id == me.id:
+            bad("You cannot remove your own account while you are logged in with it.")
+        else:
+            Session.delete(u)
+            Session.commit()
+            services.audit("user_deleted", u.username)
+            ok(f"{u.username} was removed.")
+            return back("admin.users")
+    return back("admin.user_view", uid=uid)
+
+
+# ---- apps ------------------------------------------------------------------
+@bp.route("/apps")
+def apps():
+    services.sync_apps()
+    return render_template("apps_admin.html", pg=services.paginate(select(App).order_by(App.name), page()))
+
+
+@bp.post("/apps/<int:aid>/toggle")
+def app_toggle(aid):
+    a = Session.get(App, aid) or abort404()
+    a.enabled = not a.enabled
+    Session.commit()
+    services.audit("app_enabled" if a.enabled else "app_disabled", a.slug)
+    ok(f"“{a.name}” is now {'on' if a.enabled else 'off'}.")
+    return back("admin.apps")
+
+
+# ---- activity, settings, diagnostics ----------------------------------------
+@bp.route("/activity")
+def activity():
+    return render_template("activity.html", pg=services.paginate(select(AuditLog).order_by(AuditLog.id.desc()), page()))
+
+
+@bp.route("/settings", methods=["GET", "POST"])
+def settings():
+    if request.method == "POST":
+        f = request.form
+        pw = f.get("smtp_password", "")
+        if f.get("smtp_port", "587") and not f.get("smtp_port", "587").isdigit():
+            bad("The port must be a number, for example 587.")
+            return back("admin.settings")
+        for k in ("host", "port", "user", "from"):
+            services.set_setting("smtp_" + k, f.get("smtp_" + k, "").strip())
+        services.set_setting("smtp_security", f.get("smtp_security") if f.get("smtp_security") in ("starttls", "ssl", "none") else "starttls")
+        if pw:
+            services.set_setting("smtp_password_enc", security.encrypt(pw))
+        services.set_setting("admin_2fa", "1" if f.get("admin_2fa") else "0")
+        services.audit("settings_changed", "email details / two-step login")
+        ok("Settings saved.")
+        return back("admin.settings")
+    c = services.smtp_config()
+    return render_template("settings.html", c=c, has_pw=bool(c["password"]), two_step=services.get_setting("admin_2fa") == "1")
+
+
+@bp.post("/settings/test-email")
+def test_email():
+    try:
+        services.send_mail(g.user.email, "Test email from the portal", "If you can read this, email sending works.")
+        ok(f"A test email was sent to {g.user.email}. Please check your inbox.")
+    except Exception as exc:
+        bad(f"The test email could not be sent: {type(exc).__name__}: {exc}")
+    return back("admin.settings")
+
+
+@bp.route("/diagnostics", methods=["GET", "POST"])
+def diagnostics_page():
+    results = diagnostics.run_all() if request.method == "POST" else None
+    return render_template("diagnostics.html", results=results)

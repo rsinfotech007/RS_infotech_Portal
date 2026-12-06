@@ -1,0 +1,8 @@
+{% extends "base.html" %}{% block title %}Apps{% endblock %}
+{% block body %}<h1>Applications</h1><div class="card"><table class="stack"><thead><tr><th>Name</th><th>Address</th><th>Status</th><th></th></tr></thead><tbody>
+{% for a in pg['items'] %}<tr><td data-l="Name"><b>{{ a.name }}</b></td><td data-l="Address">/{{ a.slug }}/</td>
+<td data-l="Status">{% if a.enabled %}<span class="tag on">On</span>{% else %}<span class="tag off">Off</span>{% endif %}</td>
+<td><form method="post" action="{{ url_for('admin.app_toggle', aid=a.id) }}">{% include "_csrf.html" %}<button class="btn alt" data-confirm="{{ 'Switch ' ~ a.name ~ ' off for everybody?' if a.enabled else 'Switch ' ~ a.name ~ ' on?' }}">{{ 'Switch off' if a.enabled else 'Switch on' }}</button></form></td></tr>
+{% else %}<tr><td colspan="4">No applications installed.</td></tr>{% endfor %}</tbody></table>
+{% set extra = '' %}{% include "_pager.html" %}</div>
+<p class="muted">To choose which company gets which app, open the company under “Companies”.</p>{% endblock %}

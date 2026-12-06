@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block title %}{{ c.name if c else "New company" }}{% endblock %}
+{% block body %}<h1>{{ c.name if c else "Add a client company" }}</h1>
+<div class="card"><form method="post">{% include "_csrf.html" %}
+<label for="n">Company name</label><input id="n" name="name" type="text" value="{{ c.name if c else '' }}" required>
+<h2>Which applications does this company get?</h2>
+{% for a in all_apps %}<label class="check"><input type="checkbox" name="apps" value="{{ a.id }}" {{ 'checked' if a.id in chosen }}> {{ a.name }}{% if not a.enabled %} <span class="tag off">switched off</span>{% endif %}</label>{% else %}<p class="muted">No applications are installed yet.</p>{% endfor %}
+<button>{{ "Save" if c else "Add company" }}</button><a class="btn alt" href="{{ url_for('admin.companies') }}">Back</a></form></div>
+{% if c %}<div class="card"><h2>People in this company</h2>
+{% for u in users %}<p><a href="{{ url_for('admin.user_view', uid=u.id) }}">{{ u.username }}</a></p>{% else %}<p class="muted">Nobody yet.</p>{% endfor %}
+<a class="btn" href="{{ url_for('admin.user_new', company=c.id) }}">Add a person to this company</a></div>{% endif %}{% endblock %}
