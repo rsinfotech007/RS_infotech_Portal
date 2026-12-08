@@ -1,5 +1,7 @@
 {% extends "base.html" %}{% block title %}Home{% endblock %}
 {% block body %}<h1>Welcome</h1>
+{% if one_admin %}<div class="msg error" role="alert">Warning: only one working administrator account exists. If it is locked or forgotten, nobody can get in without the developer. <a href="{{ url_for('admin.user_new') }}">Add a second administrator</a></div>{% endif %}
+{% if dropped %}<div class="msg error">{{ dropped }} reset request{{ 's' if dropped != 1 }} could not be recorded; check with users directly. <a href="{{ url_for('admin.requests_list') }}">Details</a></div>{% endif %}
 {% if pending %}<div class="msg error">{{ pending }} password request{{ 's' if pending != 1 }} waiting. <a href="{{ url_for('admin.requests_list') }}">Open them</a></div>{% endif %}
 <div class="grid">
 <a class="tile" href="{{ url_for('admin.companies') }}"><span class="stat">{{ counts.companies }}</span><br>Client companies</a>

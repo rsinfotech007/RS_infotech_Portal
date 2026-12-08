@@ -42,5 +42,9 @@ apps/<slug>/
 ## Tiny example
 See `apps/hello/hello_app.py` (about 40 lines) and the tests in `tests/test_portal.py` (`test_hello_tenant_scoping`).
 
-## Phase 2 note
-Later the portal downloads apps from GitHub into `apps/<slug>/releases/<id>/` with a `current` link; the portal already loads `apps/<slug>/current` when it exists. Nothing changes for your code.
+## Installing from GitHub (Phase 2)
+The admin adds `https://github.com/<owner>/<name>`; the portal downloads the repo zip, checks `portal-app.json`, installs `requirements.txt`, then switches `apps/<slug>/current` to the new release. Extra rules your repo must follow:
+* `portal-app.json` at the **repo root** with `name`, `slug`, `entry`, `db_prefix` (and optionally `requirements`). The slug must not be `login, logout, apps, admin, forgot, change-password, setup, hooks, static, favicon.ico`. `db_prefix` must equal the slug with `-` turned into `_`, plus `_`.
+* `requirements.txt` may list **package names and versions only** (no `-r`, `-e`, `--index-url`, URLs or `pkg @ url`). The portal's own packages are pinned: your app cannot change Flask, SQLAlchemy, PyMySQL, argon2-cffi, cryptography, pyotp or alembic.
+* At most 5,000 files, 30 MB download, no symlinks. The module named in `entry` is imported in a clean child process before the switch; if that fails the old release keeps running.
+* Your tables are kept when the app is removed: do not rely on cleanup.

@@ -1,8 +1,16 @@
 {% extends "base.html" %}{% block title %}Apps{% endblock %}
-{% block body %}<h1>Applications</h1><div class="card"><table class="stack"><thead><tr><th>Name</th><th>Address</th><th>Status</th><th></th></tr></thead><tbody>
-{% for a in pg['items'] %}<tr><td data-l="Name"><b>{{ a.name }}</b></td><td data-l="Address">/{{ a.slug }}/</td>
-<td data-l="Status">{% if a.enabled %}<span class="tag on">On</span>{% else %}<span class="tag off">Off</span>{% endif %}</td>
-<td><form method="post" action="{{ url_for('admin.app_toggle', aid=a.id) }}">{% include "_csrf.html" %}<button class="btn alt" data-confirm="{{ 'Switch ' ~ a.name ~ ' off for everybody?' if a.enabled else 'Switch ' ~ a.name ~ ' on?' }}">{{ 'Switch off' if a.enabled else 'Switch on' }}</button></form></td></tr>
-{% else %}<tr><td colspan="4">No applications installed.</td></tr>{% endfor %}</tbody></table>
-{% set extra = '' %}{% include "_pager.html" %}</div>
+{% block body %}<h1>Applications</h1>
+<p><a class="btn" href="{{ url_for('admin.app_new') }}">Add an app from GitHub</a></p>
+{% macro act(a, name, label, ask='', cls='alt') %}<form method="post" action="{{ url_for('admin.app_' ~ name, aid=a.id) }}" style="display:inline">{% include "_csrf.html" %}<button class="btn {{ cls }}" {% if ask %}data-confirm="{{ ask }}"{% endif %}>{{ label }}</button></form>{% endmacro %}
+{% for a in pg['items'] %}{% set st = lines[a.id] %}<div class="card app-card">
+<h2>{{ a.name }} <span class="muted">/{{ a.slug }}/</span> {% if a.enabled %}<span class="tag on">On</span>{% else %}<span class="tag off">Off</span>{% endif %}</h2>
+<p><span class="tag {{ 'on' if st[1] == 'installed' else ('off' if st[1] == 'failed' else '') }}">{{ st[0] }}</span></p>
+{% if a.repo_url %}<p class="muted">From {{ a.repo_url }} (branch {{ a.branch }}){% if hook_ready %}<br>Webhook address: {{ portal_url }}/hooks/github/{{ a.slug }}{% endif %}</p>{% endif %}
+<p>{% if a.repo_url %}{{ act(a, 'deploy', 'Deploy / Update', 'Download the newest version of ' ~ a.name ~ ' and install it? The old version keeps running until the new one is ready.', '') }}
+{% if can_back[a.id] %}{{ act(a, 'rollback', 'Roll back', 'Go back one version? Packages installed for the newer version are not removed.') }}{% endif %}{% endif %}
+{{ act(a, 'toggle', 'Switch off' if a.enabled else 'Switch on', ('Switch ' ~ a.name ~ ' off for everybody?') if a.enabled else '') }}
+{% if a.repo_url %}{{ act(a, 'remove', 'Remove', 'Remove ' ~ a.name ~ '? Its files and the saved GitHub token are deleted. Its saved data (database tables) is kept. This cannot be undone.', 'danger') }}{% endif %}</p>
+</div>
+{% else %}<div class="card"><p>No applications installed.</p></div>{% endfor %}
+{% set extra = '' %}{% include "_pager.html" %}
 <p class="muted">To choose which company gets which app, open the company under “Companies”.</p>{% endblock %}

@@ -15,7 +15,7 @@ from .db import Session
 from .models import App, company_apps
 
 log = logging.getLogger("portal")
-RESERVED = {"", "login", "logout", "apps", "forgot", "change-password", "admin", "setup", "static", "favicon.ico"}
+RESERVED = services.RESERVED
 SEC_HEADERS = {"X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin",
                "Strict-Transport-Security": "max-age=31536000"}
 

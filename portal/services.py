@@ -1,6 +1,7 @@
 """Small shared helpers: audit, settings, throttling, pruning, apps folder sync."""
 import json
 import os
+import time
 from datetime import timedelta
 
 from flask import g, has_request_context, request
@@ -14,6 +15,7 @@ APPS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__
 WINDOW = timedelta(minutes=15)
 MAX_FAIL_USER, MAX_FAIL_IP = 5, 20
 MAX_PENDING_REQUESTS = 200
+RESERVED = {"", "login", "logout", "apps", "forgot", "change-password", "admin", "setup", "static", "favicon.ico", "hooks"}
 
 
 def client_ip(environ, trust_xff=False):
@@ -70,6 +72,11 @@ def clear_failures(username):
     Session.execute(delete(LoginAttempt).where(LoginAttempt.username == username))
 
 
+def count_dropped_request():
+    """A reset request was not recorded (limit or cap): keep a count the admin can see."""
+    set_setting("dropped_requests", str(int(get_setting("dropped_requests", "0") or 0) + 1))
+
+
 def maybe_prune():
     """Opportunistic clean-up, at most once a day, inside a normal request (no threads)."""
     today = utcnow().strftime("%Y-%m-%d")
@@ -81,6 +88,11 @@ def maybe_prune():
     Session.execute(delete(LoginAttempt).where(LoginAttempt.at < now - timedelta(days=1)))
     Session.execute(delete(PasswordRequest).where(PasswordRequest.created_at < now - timedelta(days=180)))
     Session.commit()
+    tmp = os.path.join(os.path.dirname(APPS_DIR), "tmp")
+    for f in (os.listdir(tmp) if os.path.isdir(tmp) else []):  # install logs older than 24 h
+        p = os.path.join(tmp, f)
+        if f.startswith("install-") and os.path.getmtime(p) < time.time() - 86400:
+            os.remove(p)
 
 
 # ---- apps folder -> apps table ---------------------------------------------

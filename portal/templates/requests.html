@@ -1,5 +1,7 @@
 {% extends "base.html" %}{% block title %}Password requests{% endblock %}
-{% block body %}<h1>Password requests</h1><div class="card"><table class="stack"><thead><tr><th>Person</th><th>Company</th><th>Asked (UTC)</th><th></th></tr></thead><tbody>
+{% block body %}<h1>Password requests</h1>
+{% if dropped %}<div class="msg error">{{ dropped }} reset request{{ 's' if dropped != 1 }} could not be recorded; check with users directly.
+<form method="post" action="{{ url_for('admin.requests_acknowledge') }}" style="display:inline">{% include "_csrf.html" %}<button class="btn alt">I have checked</button></form></div>{% endif %}<div class="card"><table class="stack"><thead><tr><th>Person</th><th>Company</th><th>Asked (UTC)</th><th></th></tr></thead><tbody>
 {% for r in pg['items'] %}<tr><td data-l="Person"><b>{{ r.user.username }}</b></td><td data-l="Company">{{ r.user.company.name if r.user.company else '—' }}</td><td data-l="Asked">{{ r.created_at.strftime('%d %b %Y %H:%M') }}</td>
 <td>{% for act, label, cls, ask in (('reset', 'Reset password', '', 'Make a new temporary password for ' ~ r.user.username ~ '? The old password stops working.'), ('dismiss', 'Dismiss', 'alt', 'Dismiss this request without changing the password?')) %}<form method="post" action="{{ url_for('admin.request_action', rid=r.id, action=act) }}" style="display:inline">{% include "_csrf.html" %}<button class="btn {{ cls }}" data-confirm="{{ ask }}">{{ label }}</button></form>{% endfor %}</td></tr>
 {% else %}<tr><td colspan="4">No requests waiting.</td></tr>{% endfor %}</tbody></table>

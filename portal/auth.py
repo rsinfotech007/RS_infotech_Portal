@@ -179,16 +179,19 @@ def forgot():
     username = norm(request.form.get("username"))
     ip = services.client_ip(request.environ, current_app.config["TRUST_X_FORWARDED_FOR"])
     key = ("#f:" + username)[:64]  # per-username limit, kept apart from login failures
-    if username and not services.throttled(ip, key):  # 5 per username and 20 per IP in 15 minutes
+    if username and services.throttled(ip, key):  # 5 per username and 20 per IP in 15 minutes
+        services.count_dropped_request()
+    elif username:
         services.record_attempt(ip, key, False)
         user = Session.scalar(select(User).where(User.username == username))
         pending = PasswordRequest.done_at.is_(None)
-        if (user and not user.disabled
-                and not Session.scalar(select(PasswordRequest.id).where(PasswordRequest.user_id == user.id, pending))
-                and Session.scalar(select(func.count()).where(pending)) < services.MAX_PENDING_REQUESTS):
-            Session.add(PasswordRequest(user_id=user.id))
-            Session.commit()
-            services.audit("reset_requested", "", actor=user.username)
+        if user and not user.disabled and not Session.scalar(select(PasswordRequest.id).where(PasswordRequest.user_id == user.id, pending)):
+            if Session.scalar(select(func.count()).where(pending)) >= services.MAX_PENDING_REQUESTS:
+                services.count_dropped_request()
+            else:
+                Session.add(PasswordRequest(user_id=user.id))
+                Session.commit()
+                services.audit("reset_requested", "", actor=user.username)
     return render_template("forgot.html", done=True)  # identical for known and unknown names
 
 

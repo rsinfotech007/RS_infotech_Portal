@@ -26,6 +26,21 @@ class App(Base):
     branch: Mapped[str] = mapped_column(String(80), default="main")
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    token_enc: Mapped[str | None] = mapped_column(Text, nullable=True)  # Fernet-encrypted GitHub token
+    current_release: Mapped[str] = mapped_column(String(40), default="")  # <yyyymmddHHMMSS>-<sha7>
+    status: Mapped[str] = mapped_column(String(12), default="idle")  # idle | installing | failed
+    status_detail: Mapped[str] = mapped_column(String(300), default="")
+    installing_since: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class AppRelease(Base):
+    __tablename__ = "app_releases"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    app_id: Mapped[int] = mapped_column(ForeignKey("apps.id", ondelete="CASCADE"), index=True)
+    release_name: Mapped[str] = mapped_column(String(40))
+    commit_sha: Mapped[str] = mapped_column(String(40))
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    status: Mapped[str] = mapped_column(String(12), default="ok")
 
 
 class Company(Base):

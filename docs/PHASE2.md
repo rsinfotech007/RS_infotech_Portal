@@ -1,42 +1,45 @@
-# Phase 2 design: apps from GitHub (NOT implemented yet)
+# Phase 2: apps from GitHub (built)
 
-The Phase 1 code already has the hooks: the `apps` table has `repo_url` and `branch`; `services.app_dir()` already prefers `apps/<slug>/current`; the gateway loads apps lazily and retries a failed app after a minute; the restart file path is checked by Diagnostics.
+Admins add, update, roll back and remove client apps from **Admin → Apps**. This page says what exists and what was left out.
 
-## Admin screens ("Apps")
-* **Add an app from GitHub**: paste the repo link (`https://github.com/owner/name`), branch (default `main`), tick "this repo is private" to enter a token. Button: **Add**.
-* Each app row: **Deploy / Update** (download the newest commit of the branch), **Rollback** (go back one release, with confirmation), **Switch on/off**.
-* A status line in plain English: "Installed version a1b2c3d, 12 Mar 14:02", "Installing packages… (refresh in a minute)", "Failed: see details".
+## What was built
+| Piece | Where |
+|---|---|
+| Add from GitHub (strict `https://github.com/<owner>/<name>` only, branch, optional private token, required "written by us" tick box) | `portal/admin.py` `app_new`, `portal/installer.py` `start_add` |
+| Deploy / Update, Roll back (one release), Switch on/off, Remove | `installer.start_deploy / rollback / remove` |
+| Download: `GET api.github.com/repos/<o>/<n>/zipball/<branch>`; the redirect is followed **only** to `https://codeload.github.com` and the token is **not** sent there; at most 2 requests | `installer.download` |
+| Safe unpack: refuses `..`, absolute paths, symlinks, >5,000 files, >30 MB download, >100 MB unpacked | `installer.unpack` |
+| Manifest checks: `slug` (not reserved, not taken), `entry` = `module:callable`, `db_prefix` = slug with `-`→`_` plus `_` | `installer.read_manifest` |
+| One detached worker: pip (low priority, `--no-cache-dir --no-input --disable-pip-version-check --prefer-binary`, constrained to the portal's own package versions) → import check in a child interpreter → atomic `current` switch → keep 3 releases → touch `tmp/restart.txt` | `portal/finish_install.py` |
+| Webhook `POST /hooks/github/<slug>` (HMAC-SHA256, 1 MB cap, 404 with no body on any failure) | `portal/hooks.py` |
+| Encrypted values (GitHub token, webhook secret) with `FERNET_KEY`; never rendered, logged or put in a URL | `security.encrypt` |
 
-## Data
-* `apps` gains `token_enc` (Fernet, same `FERNET_KEY`), `current_release`, `status` (`idle|installing|failed`), `status_detail`.
-* New table `app_releases(id, app_id, commit_sha, created_at, status)` (kept to 3 per app).
-* Setting `github_webhook_secret_enc`.
-
-## Folder layout (per app)
+## Layout on the server
 ```
-apps/<slug>/releases/<yyyymmddHHMMSS>-<sha7>/   # unpacked repo, 3 kept
-apps/<slug>/current -> releases/<newest>         # symlink, switched atomically (rename of a temp link)
+apps/<slug>/releases/<yyyymmddHHMMSS>-<sha7>/   # unpacked repo, newest 3 kept
+apps/<slug>/current -> releases/<id>             # symlink, swapped with rename (atomic)
 ```
-Do not store a venv per app: app requirements are installed into the portal's single venv (`pip install -r requirements.txt` with a `--constraint` file made from the portal's own `requirements.txt`, so an app cannot upgrade Flask or SQLAlchemy underneath the portal). Conflicting pins are reported as "Failed".
+The gateway already loads `apps/<slug>/current` when present. The deploy workflow protects `apps/*` (except `apps/hello`) from `rsync --delete`.
 
-## Download (GitHub API, no git binary, no clone)
-1. `GET https://api.github.com/repos/{owner}/{name}/zipball/{branch}` with `Authorization: Bearer <token>` only when a token is stored (fine-grained, read-only "Contents" on that one repo). The redirect to `codeload.github.com` is followed without the header.
-2. Stream to `tmp/` with a size cap (30 MB), extract with `zipfile` after rejecting paths that escape the folder (zip-slip) and symlinks, and reject if `portal-app.json` is missing, has a different `slug`, or `entry` does not look like `module:callable`.
-3. Move into `releases/<id>/`, then run the install step.
+## Limits (all enforced, all tell the admin why)
+* **One install at a time** across all apps (a row with `status=installing` younger than 15 minutes). A row stuck longer shows **Failed (timed out)**.
+* **Cooldown:** a new install within 60 seconds of the last one is refused.
+* Download 30 MB, 100 MB unpacked, 5,000 files, `requirements.txt` may list only package names (no `-r`, no URLs, no options).
+* Install log `tmp/install-<slug>.log` is capped at 200 KB and removed when the install ends (or after 24 h by the daily clean-up).
+* GitHub is contacted only on a click or a valid webhook, never on a page load.
+* Every refusal shows a plain message on the Apps screen **and** is recorded in the Activity log (reason and app only, no secrets). Wrong webhook signatures answer `404` with no body and are logged at most once a minute.
 
-## Installing without a daemon
-Requests must never wait for `pip`. "Deploy" does: write `status=installing`, start `subprocess.Popen([python, "-m", "pip", "install", "-r", ..., "--constraint", ...], start_new_session=True)` writing to `tmp/install-<slug>.log` (capped, then deleted), and returns at once. A small script `portal/finish_install.py` (run by that same detached process after pip finishes) verifies the import of the entry module in a child interpreter, then switches the `current` link, records the release, prunes old releases and touches `tmp/restart.txt`. The admin page shows the state by reading the status row and, while `installing`, the tail of the log (the page asks the visitor to refresh; no JS polling). A stale `installing` row older than 15 minutes is shown as "Failed (timed out)". No threads, no schedules.
+## Failure handling
+A failed download, unpack, pip or import check sets the app to **Failed: <reason>**, deletes the half-installed release, and leaves the previous release running. A broken app shows the maintenance page for its own address only.
 
-## Rollback
-Point `current` at the previous release (atomic link swap), update `current_release`, touch `tmp/restart.txt`. Requirements are not reverted (they were installed additively); the page says so. Only 3 releases are kept, so rollback beyond 3 back is not offered.
+## Data (migration `0003_github_apps`)
+`apps` gains `token_enc`, `current_release`, `status`, `status_detail`, `installing_since`; new table `app_releases(id, app_id, release_name, commit_sha, created_at, status)`. Settings keys: `webhook_secret_enc`, `last_deploy_at`, `hook_fail_logged_at`, `dropped_requests`. The migration only adds, checks before each step (safe to re-run) and drops nothing.
 
-## Webhook (optional auto-update)
-`POST /hooks/github/<slug>` (reserved in the gateway like `login`): verify `X-Hub-Signature-256` = `HMAC-SHA256(secret, raw body)` with `hmac.compare_digest`, accept only the configured branch, answer `202` immediately and start the same detached install. Without a valid signature: `404`, no body. The secret is generated in Settings and shown once for pasting into GitHub.
-
-## Restart
-`touch tmp/restart.txt` (Passenger reloads all workers on the next request). Diagnostics already tests that the folder is writable.
-
-## Limits and risks
-* GitHub API: 60 req/h unauthenticated, 5000 with a token: one download is 1-2 requests.
-* Apps run in the portal's process and can technically read everything the portal can: the contract is a convention, so only install repos you control. This is the main reason for the explicit "Add app" confirmation text.
-* Disk: 3 releases × app size; the Diagnostics page already reports size and file count.
+## Left out on purpose
+* No per-app virtualenv: app requirements go into the portal's one venv (a conflict is reported as Failed).
+* No live progress or polling: the page asks the admin to refresh.
+* **Requirements are not reverted on rollback** (the Roll back button says so).
+* Changing a stored token = Remove + Add again.
+* No private-repo support beyond a fine-grained token; no GitHub Apps/OAuth.
+* **Apps run inside the portal process** and can read everything the portal can; the contract is a convention. Only add repositories written by us.
+* Rollback goes back one release at a time, never beyond the 3 kept.

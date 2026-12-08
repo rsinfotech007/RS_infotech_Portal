@@ -5,9 +5,9 @@ from flask import Blueprint, abort, current_app, flash, g, redirect, render_temp
 from sqlalchemy import func, select
 from sqlalchemy.orm import joinedload
 
-from . import diagnostics, security, services
+from . import diagnostics, installer, security, services
 from .db import Session, utcnow
-from .models import App, AuditLog, Company, PasswordRequest, User
+from .models import App, AppRelease, AuditLog, Company, PasswordRequest, User
 
 bp = Blueprint("admin", __name__, url_prefix="/admin")
 
@@ -18,6 +18,10 @@ def require_admin():
         return redirect(url_for("auth.admin_login"))
     if g.user.must_change_password:
         return redirect(url_for("auth.change_password_admin"))
+
+
+def dropped():
+    return int(services.get_setting("dropped_requests", "0") or 0)
 
 
 def page():
@@ -49,7 +53,8 @@ def dashboard():
     counts = {n: Session.scalar(select(func.count()).select_from(m)) for n, m in (("companies", Company), ("users", User), ("apps", App))}
     recent = Session.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(5)).all()
     pending = Session.scalar(select(func.count()).where(PasswordRequest.done_at.is_(None)))
-    return render_template("dashboard.html", counts=counts, recent=recent, pending=pending)
+    return render_template("dashboard.html", counts=counts, recent=recent, pending=pending, dropped=dropped(),
+                           one_admin=services.active_admin_count() < 2)
 
 
 # ---- companies -------------------------------------------------------------
@@ -228,7 +233,14 @@ def user_action(uid, action):
 def requests_list():
     stmt = (select(PasswordRequest).where(PasswordRequest.done_at.is_(None)).order_by(PasswordRequest.id)
             .options(joinedload(PasswordRequest.user).joinedload(User.company)))
-    return render_template("requests.html", pg=services.paginate(stmt, page()))
+    return render_template("requests.html", pg=services.paginate(stmt, page()), dropped=dropped())
+
+
+@bp.post("/requests/acknowledge")
+def requests_acknowledge():
+    services.set_setting("dropped_requests", "0")
+    ok("Counter cleared.")
+    return back("admin.requests_list")
 
 
 @bp.post("/requests/<int:rid>/<action>")
@@ -250,7 +262,51 @@ def request_action(rid, action):
 @bp.route("/apps")
 def apps():
     services.sync_apps()
-    return render_template("apps_admin.html", pg=services.paginate(select(App).order_by(App.name), page()))
+    installer.refresh_stale()
+    pg = services.paginate(select(App).order_by(App.name), page())
+    lines = {a.id: installer.status_line(a) for a in pg["items"]}
+    can_back = {a.id: Session.scalar(select(func.count()).where(AppRelease.app_id == a.id)) > 1 for a in pg["items"]}
+    return render_template("apps_admin.html", pg=pg, lines=lines, can_back=can_back, portal_url=current_app.config["PORTAL_URL"],
+                           hook_ready=bool(services.get_setting("webhook_secret_enc")))
+
+
+@bp.route("/apps/new", methods=["GET", "POST"])
+def app_new():
+    if request.method == "POST":
+        f = request.form
+        token = f.get("token", "").strip() if f.get("private") else ""
+        if not f.get("understood"):
+            bad("Please tick the box to confirm that this app was written by us.")
+        elif f.get("private") and not token:
+            bad("Please paste the access token for the private repository.")
+        else:
+            done, msg = installer.start_add(f.get("repo", ""), f.get("branch", "").strip() or "main", token or None)
+            (ok if done else bad)(msg)
+            if done:
+                return back("admin.apps")
+    return render_template("app_form.html")
+
+
+def _app_action(aid, fn):
+    a = Session.get(App, aid) or abort404()
+    done, msg = fn(a)
+    (ok if done else bad)(msg)
+    return back("admin.apps")
+
+
+@bp.post("/apps/<int:aid>/deploy")
+def app_deploy(aid):
+    return _app_action(aid, lambda a: installer.start_deploy(a) if a.repo_url else installer.refuse(a.slug, "This app is built into the portal: it is updated with the portal itself."))
+
+
+@bp.post("/apps/<int:aid>/rollback")
+def app_rollback(aid):
+    return _app_action(aid, installer.rollback)
+
+
+@bp.post("/apps/<int:aid>/remove")
+def app_remove(aid):
+    return _app_action(aid, installer.remove)
 
 
 @bp.post("/apps/<int:aid>/toggle")
@@ -276,7 +332,17 @@ def settings():
         services.audit("settings_changed", "two-step login")
         ok("Settings saved.")
         return back("admin.settings")
-    return render_template("settings.html", two_step=services.get_setting("admin_2fa") == "1")
+    return render_template("settings.html", two_step=services.get_setting("admin_2fa") == "1",
+                           hook_ready=bool(services.get_setting("webhook_secret_enc")))
+
+
+@bp.post("/settings/webhook-secret")
+def webhook_secret():
+    import secrets
+    secret = secrets.token_urlsafe(32)
+    services.set_setting("webhook_secret_enc", security.encrypt(secret))
+    services.audit("webhook_secret_made", "")
+    return render_template("webhook_secret.html", secret=secret)  # shown once, never stored in clear
 
 
 @bp.route("/diagnostics", methods=["GET", "POST"])

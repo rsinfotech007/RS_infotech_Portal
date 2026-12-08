@@ -24,6 +24,8 @@ def upgrade():
     op.create_index("ix_password_requests_user_id", "password_requests", ["user_id"])
     op.create_index("ix_password_requests_created_at", "password_requests", ["created_at"])
     # The old token table is dropped only when it holds no rows: never throw data away.
+    if op.get_context().as_sql:  # `--sql` rendering cannot look at rows: leave the old table alone
+        return
     if op.get_bind().execute(sa.text("SELECT COUNT(*) FROM password_resets")).scalar() == 0:
         op.drop_table("password_resets")
 

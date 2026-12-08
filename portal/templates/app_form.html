@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block title %}Add an app{% endblock %}
+{% block body %}<h1>Add an app from GitHub</h1><div class="card"><form method="post">{% include "_csrf.html" %}
+<label for="r">Repository link</label><input id="r" name="repo" type="text" placeholder="https://github.com/owner/name" required>
+<label for="b">Branch</label><input id="b" name="branch" type="text" value="main">
+<label class="check"><input type="checkbox" name="private"> This repository is private</label>
+<label for="t">Access token (only for private repositories)</label><input id="t" name="token" type="password" autocomplete="off">
+<p class="muted">Make a read-only “fine-grained token” for this one repository (Contents: read). It is saved encrypted and never shown again.</p>
+<div class="msg error">This app will run inside the portal and can read everything the portal can. Only add apps written by us.</div>
+<label class="check"><input type="checkbox" name="understood" required> I understand, and this app was written by us</label>
+<button data-confirm="Download and install this app now?">Add and install</button><a class="btn alt" href="{{ url_for('admin.apps') }}">Cancel</a></form></div>{% endblock %}

@@ -44,13 +44,32 @@ Each step is marked **[ADMIN]** (browser only, cPanel) or **[DEVELOPER]** (needs
 * Updating the portal: **[DEVELOPER]** push to `main`.
 * Restore a backup: **[DEVELOPER]** `gunzip -c portal-Mon.sql.gz | mysql --defaults-extra-file=$HOME/.my.cnf-portal DBNAME`.
 
-## If an administrator is locked out
-Only when **no other administrator** can log in and reset them. **[DEVELOPER]** over SSH, inside the app's virtualenv (cPanel → *Setup Python App* shows the `source .../activate` line to copy):
-```
-cd ~/portal && python scripts/reset_admin_password.py USERNAME
-python scripts/reset_admin_password.py USERNAME --disable-two-step    # also for a lost phone
-```
-It prints a one-time temporary password, switches the account on if it was off, and forces a new password at the next login. The action is written to the *Activity* log. **Always keep a second admin account** so that you almost never need this.
+## Before you push (every time a migration is included)
+**[ADMIN]** The deploy runs `alembic upgrade head` by itself, and MariaDB cannot undo a half-finished schema change. So **before you push** a version that includes a new migration (the Phase 2 push does): cPanel → *Cron Jobs* is for nightly copies, but make one **by hand now**: cPanel → *Backup* → *Download a MySQL Database Backup* → pick the portal database → keep the file. Then push.
+
+## Adding an app from GitHub  **[ADMIN]**
+1. *Admin → Apps → Add an app from GitHub*. Paste the link (`https://github.com/owner/name`), keep branch `main`, tick the box that says the app was written by us, press **Add and install**. Wait a minute and refresh: the line under the app should say *Installed version …*.
+2. **Private repository?** On GitHub: *Settings (your profile) → Developer settings → Personal access tokens → Fine-grained tokens → Generate*. Choose **only the one repository**, permission **Contents: Read-only**, nothing else. Copy the token, tick “This repository is private” and paste it. It is stored encrypted and never shown again; to change it, Remove the app and Add it again.
+3. Give the app to a company: *Companies → (company) → tick the app → Save*.
+4. **Update** = press **Deploy / Update**. **Roll back** = press **Roll back** (goes back one version; installed packages are not removed). Only one install runs at a time: if you see *Another install is still running*, wait and try again.
+5. **Automatic updates (optional webhook):** *Settings → Make a new webhook secret* (shown once: copy it). In the app's GitHub repository: *Settings → Webhooks → Add webhook*: **Payload URL** `https://app.infotech-rs.com/hooks/github/<app address>` (also shown on the app's card once a secret exists), **Content type** `application/json`, **Secret** the one you copied, **Just the push event**. A push to the app's branch then updates it.
+
+## If an admin is locked out  **[DEVELOPER]**
+Use this only when **no other administrator** can log in and reset the person (*Users → the person → Give a new password*). Keep **at least two active administrators** at all times: the Home page shows a red warning when fewer than two exist.
+
+1. Log in over SSH (cPanel → *SSH Access*, or your SSH client) and activate the app's virtualenv. cPanel → *Setup Python App* shows the exact `source …/activate` line to copy:
+   ```
+   source ~/virtualenv/portal/3.11/bin/activate && cd ~/portal
+   ```
+2. Make a one-time temporary password (the account is also switched on if it was off):
+   ```
+   python scripts/reset_admin_password.py USERNAME
+   ```
+3. If the admin lost their phone for the two-step code, also switch the code off (they can set it up again at the next login):
+   ```
+   python scripts/reset_admin_password.py USERNAME --disable-two-step
+   ```
+4. Give the printed password to the admin; they must choose a new one at once. The action appears in *Activity* as `recovery_script`.
 
 ## Things that depend on the host (verify on first deploy)
 * The visitor's IP address (used by the login limiter) is read from `REMOTE_ADDR`. If the *Activity* page shows the same server address for everybody, set `TRUST_X_FORWARDED_FOR=1` in `.env`.

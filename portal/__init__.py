@@ -41,13 +41,16 @@ def create_app(config=None):
     db.init_db(app.config["DATABASE_URL"])
     security.init(app.config["SECRET_KEY"], app.config["FERNET_KEY"], app.config["COOKIE_SECURE"])
 
-    from . import admin, auth
+    from . import admin, auth, hooks
     app.register_blueprint(auth.bp)
     app.register_blueprint(admin.bp)
+    app.register_blueprint(hooks.bp)
 
     @app.before_request
     def guard():
-        if request.endpoint == "static":
+        if request.endpoint == "static" or request.path.startswith("/hooks/"):
+            g.user = g.sess = g.new_nonce = None  # webhooks: no login, no CSRF; the HMAC signature is the lock
+            g.kind = "user"
             return
         g.kind = "admin" if request.path.startswith("/admin") else "user"
         g.user, g.sess = security.load_user(request.headers.get("Cookie"), g.kind)
