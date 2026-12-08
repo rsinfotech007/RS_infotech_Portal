@@ -37,7 +37,7 @@ apps/<slug>/
 6. **Forms need CSRF protection.** The portal cookie is SameSite=Lax, which blocks cross-site POSTs in modern browsers; add your own token on state-changing forms as a second layer.
 7. **Be light.** The host has 3 CPU / 3 GB shared by every site: no background threads or loops, no big files in memory, paginate lists to 25 rows, import heavy libraries lazily. Upload size should be limited (the portal limits only its own pages to 1 MB).
 8. **Write only inside your own folder or `tmp/`.** No logs to files: write to `stderr`.
-9. If you need to know the user's login address or send mail, ask the developer: the portal owns SMTP.
+9. The portal sends no email. If your app needs to email people, ask the developer.
 
 ## Tiny example
 See `apps/hello/hello_app.py` (about 40 lines) and the tests in `tests/test_portal.py` (`test_hello_tenant_scoping`).

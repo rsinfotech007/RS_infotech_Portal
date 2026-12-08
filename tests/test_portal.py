@@ -1,6 +1,7 @@
 import re
 import time
 from datetime import timedelta
+from pathlib import Path
 
 import pyotp
 import pytest
@@ -9,7 +10,7 @@ from sqlalchemy import select
 from conftest import PW, login, make_company, make_user, post, token
 from portal import security, services
 from portal.db import Session, utcnow
-from portal.models import AuditLog, PasswordReset, User
+from portal.models import AuditLog, PasswordRequest, User
 
 
 # ---- login -----------------------------------------------------------------
@@ -165,58 +166,127 @@ def test_admin_give_new_password_logs_user_out(env):
     assert login(env.client(), "ann", new).headers["Location"].endswith("/change-password")
 
 
-# ---- forgot / reset ---------------------------------------------------------
-@pytest.fixture
-def mails(monkeypatch):
-    box = []
-    monkeypatch.setattr(services, "send_mail", lambda to, subject, body: box.append((to, body)))
-    return box
+# ---- forgot: the administrator is told, no email ----------------------------
+MSG = "If this account exists, your administrator has been told. Please also contact them directly."
 
 
-def link_from(mails):
-    return re.search(r"https?://[^/]+(/reset/\S+)", mails[-1][1]).group(1)
+def pending():
+    return Session.scalars(select(PasswordRequest).where(PasswordRequest.done_at.is_(None))).all()
 
 
-def test_reset_flow_single_use_and_hashed(env, mails):
-    make_user("ann", email="ann@example.com")
+def test_request_created_once_and_same_message(env):
+    ann = make_user("ann", company=make_company("A"))
     c = env.client()
-    same = post(c, "/forgot", {"username": "ghost"}).get_data(as_text=True)
-    real = post(c, "/forgot", {"username": "ann"}).get_data(as_text=True)
-    assert [m[0] for m in mails] == ["ann@example.com"]  # nothing sent for the unknown name
-    strip = lambda h: re.sub(r'value="[0-9a-f]{64}"', "", h)
-    assert strip(same) == strip(real)  # identical page: no enumeration
-    url = link_from(mails)
-    raw = url.rsplit("/", 1)[1]
-    row = Session.scalar(select(PasswordReset))
-    assert row.token_hash == security.token_hash(raw) and raw not in row.token_hash  # only a hash is stored
-    assert env.client().get(url).status_code == 200
-    r = post(c, url, {"new": "fresh-password-9", "again": "fresh-password-9"})
-    assert r.status_code == 302
-    assert login(env.client(), "ann", "fresh-password-9").status_code == 302
-    assert env.client().get(url).status_code == 410  # reused
-    assert post(c, url, {"new": "another-pass-77", "again": "another-pass-77"}).status_code == 410
-
-
-def test_reset_token_expires_after_30_minutes(env, mails):
-    make_user("ann")
-    post(env.client(), "/forgot", {"username": "ann"})
-    row = Session.scalar(select(PasswordReset))
-    assert timedelta(minutes=29) < row.expires_at - row.created_at <= timedelta(minutes=30, seconds=5)
-    row.expires_at = utcnow() - timedelta(seconds=1)
+    known = post(c, "/forgot", {"username": "ann"})
+    unknown = post(c, "/forgot", {"username": "ghost"})
+    assert known.status_code == unknown.status_code == 200
+    strip = lambda r: re.sub(r'value="[0-9a-f]{64}"', "", r.get_data(as_text=True))
+    assert MSG in strip(known) and strip(known) == strip(unknown)  # no enumeration
+    assert [r.user_id for r in pending()] == [ann.id]
+    post(c, "/forgot", {"username": "ANN"})
+    assert len(pending()) == 1  # a second request does nothing while one is pending
+    make_user("off", company=make_company("B")).disabled = True
     Session.commit()
-    assert env.client().get(link_from(mails)).status_code == 410
+    post(c, "/forgot", {"username": "off"})
+    assert len(pending()) == 1
 
 
-def test_reset_policy_and_unlock(env, mails):
-    make_user("ann")
+def test_forgot_rate_limits_and_cap(env):
+    ann = make_user("ann")
     c = env.client()
-    for _ in range(5):
-        login(c, "ann", "nope-nope-nope")
+    for _ in range(5):  # per username: 5 tries in 15 minutes
+        post(c, "/forgot", {"username": "ann"})
+    r = pending()[0]
+    r.done_at, r.outcome = utcnow(), "dismissed"
+    Session.commit()
     post(c, "/forgot", {"username": "ann"})
-    url = link_from(mails)
-    assert post(c, url, {"new": "ann", "again": "ann"}).status_code == 400
-    post(c, url, {"new": "fresh-password-9", "again": "fresh-password-9"})
-    assert login(c, "ann", "fresh-password-9").status_code == 302  # lockout cleared by the reset
+    assert pending() == []  # 6th try ignored, but the page looks the same
+    # per IP: 20 tries for different names block everything from that address
+    for i in range(20):
+        post(c, "/forgot", {"username": f"nobody{i}"})
+    make_user("bob")
+    post(c, "/forgot", {"username": "bob"})
+    assert pending() == []
+    # global cap: 200 pending requests
+    for i in range(200):
+        u = User(username=f"bulk{i}", password_hash="x", email="")
+        Session.add(u); Session.flush()
+        Session.add(PasswordRequest(user_id=u.id))
+    Session.commit()
+    post(env.client(), "/forgot", {"username": "bob"})
+    assert len(pending()) == 200 and not Session.scalar(select(PasswordRequest).where(PasswordRequest.user_id == Session.scalar(select(User.id).where(User.username == "bob"))))
+    assert ann.id
+
+
+def test_admin_reset_marks_request_done_and_forces_change(env):
+    co = make_company("Acme")
+    ann = make_user("ann", company=co)
+    make_user("boss", "admin")
+    post(env.client(), "/forgot", {"username": "ann"})
+    c = env.client(); login(c, "boss", admin=True)
+    assert "1 password request" in c.get("/admin/").get_data(as_text=True)
+    page = c.get("/admin/requests").get_data(as_text=True)
+    assert "ann" in page and "Acme" in page and "Reset password" in page and "Dismiss" in page
+    rid = pending()[0].id
+    r = post(c, f"/admin/requests/{rid}/reset")
+    html = r.get_data(as_text=True)
+    pw = re.search(r'id="pw">(.*?)</dd>', html).group(1)
+    assert "Copy" in html and "Print" in html and "ann" in html and len(pw) == 14
+    assert pending() == [] and Session.get(PasswordRequest, rid).outcome == "reset"
+    assert "No requests waiting" in c.get("/admin/requests").get_data(as_text=True)
+    assert post(c, f"/admin/requests/{rid}/reset", follow_redirects=True).status_code == 200  # already handled: no second password
+    u = env.client()
+    assert login(u, "ann", pw).headers["Location"].endswith("/change-password")  # forced change
+    assert login(env.client(), "ann", PW).status_code == 401
+
+
+def test_dismiss_and_reset_from_user_page_close_requests(env):
+    make_user("ann"); make_user("bob")
+    make_user("boss", "admin")
+    for n in ("ann", "bob"):
+        post(env.client(), "/forgot", {"username": n})
+    c = env.client(); login(c, "boss", admin=True)
+    ann_req = [r for r in pending() if r.user.username == "ann"][0]
+    post(c, f"/admin/requests/{ann_req.id}/dismiss")
+    assert Session.get(PasswordRequest, ann_req.id).outcome == "dismissed" and len(pending()) == 1
+    bob = Session.scalar(select(User).where(User.username == "bob"))
+    post(c, f"/admin/users/{bob.id}/reset")  # the normal "Give a new password" button also answers it
+    assert pending() == []
+
+
+def test_email_reset_is_gone(env):
+    make_user("boss", "admin")
+    assert not [r.rule for r in env.app.url_map.iter_rules() if "reset/" in r.rule or "test-email" in r.rule]
+    assert env.client().get("/reset/abc").status_code != 200
+    make_user("ann", company=make_company("A"))
+    u = env.client(); login(u, "ann")
+    assert u.get("/reset/abc").status_code == 404  # no such page
+    c = env.client(); login(c, "boss", admin=True)
+    for path in ("/admin/settings", "/admin/diagnostics"):
+        assert not re.search(r"smtp|mail server|test email", c.get(path).get_data(as_text=True), re.I)
+    assert "Email server" not in post(c, "/admin/diagnostics").get_data(as_text=True)
+    assert not hasattr(services, "send_mail") and not hasattr(security, "token_hash")
+
+
+def test_recovery_script(env, monkeypatch):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("rap", Path(__file__).resolve().parent.parent / "scripts" / "reset_admin_password.py")
+    rap = importlib.util.module_from_spec(spec); spec.loader.exec_module(rap)
+    monkeypatch.setattr("portal.load_env", lambda *a: None)
+    a = make_user("boss", "admin")
+    a.totp_secret, a.totp_confirmed, a.disabled = security.encrypt("ABCDEFGHIJKLMNOP"), True, True
+    Session.commit()
+    services.set_setting("admin_2fa", "1")
+    assert rap.reset("nobody") is None
+    pw = rap.reset("Boss", disable_two_step=True)
+    u = Session.get(User, a.id)
+    Session.refresh(u)
+    assert security.check_password(u.password_hash, pw) and u.must_change_password and not u.disabled
+    assert u.totp_secret is None and not u.totp_confirmed
+    assert Session.scalar(select(AuditLog).where(AuditLog.action == "recovery_script"))
+    services.set_setting("admin_2fa", "0")
+    r = login(env.client(), "boss", pw, admin=True)
+    assert r.headers["Location"].endswith("/admin/change-password")  # forced change
 
 
 # ---- admin -----------------------------------------------------------------
@@ -367,9 +437,12 @@ def test_audit_and_housekeeping(env):
     make_user("ann")
     Session.add(AuditLog(action="old", at=utcnow() - timedelta(days=181)))
     Session.add(AuditLog(action="recent", at=utcnow() - timedelta(days=179)))
+    Session.add(PasswordRequest(user_id=1, created_at=utcnow() - timedelta(days=181), done_at=utcnow(), outcome="reset"))
+    Session.add(PasswordRequest(user_id=1, created_at=utcnow() - timedelta(days=179)))
     Session.commit()
     c = env.client()
     login(c, "ann", "wrong-wrong-wrong"); login(c, "ann")
+    assert [(r.done_at is None) for r in Session.scalars(select(PasswordRequest))] == [True]  # only the old one is pruned
     actions = set(Session.scalars(select(AuditLog.action)))
     assert "old" not in actions and "recent" in actions  # pruned at 180 days
     assert {"login_failed", "login_ok"} <= actions
@@ -393,4 +466,5 @@ def test_alembic_migration_builds_the_schema(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", url)
     command.upgrade(Config("alembic.ini"), "head")
     names = set(inspect(create_engine(url)).get_table_names())
-    assert {"companies", "users", "apps", "company_apps", "audit_log", "password_resets", "settings", "login_attempts"} <= names
+    assert {"companies", "users", "apps", "company_apps", "audit_log", "password_requests", "settings", "login_attempts"} <= names
+    assert "password_resets" not in names  # the old token table was empty, so it is dropped

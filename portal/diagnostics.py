@@ -2,8 +2,6 @@
 import os
 import sys
 
-from . import services
-
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -49,11 +47,6 @@ def restart_file():
         return _r("Restart file", False, "The portal can restart itself by touching tmp/restart.txt.", f"{type(e).__name__}: {e}")
 
 
-def smtp():
-    ok, detail = services.smtp_test()
-    return _r("Email server", ok, "The portal can sign in to your email server to send password links.", detail)
-
-
 def disk():
     size = files = 0
     for base, dirs, names in os.walk(ROOT):
@@ -97,4 +90,4 @@ def memory():
 
 
 def run_all():
-    return [c() for c in (python_version, pip_works, github, restart_file, smtp, disk, memory)]
+    return [c() for c in (python_version, pip_works, github, restart_file, disk, memory)]

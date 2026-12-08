@@ -65,14 +65,15 @@ class AuditLog(Base):
     detail: Mapped[str] = mapped_column(String(500), default="")
 
 
-class PasswordReset(Base):
-    __tablename__ = "password_resets"
+class PasswordRequest(Base):
+    """A person asked for a new password; an admin answers it (no email involved)."""
+    __tablename__ = "password_requests"
     id: Mapped[int] = mapped_column(primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
-    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
-    expires_at: Mapped[datetime] = mapped_column(DateTime)
-    used_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    done_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)  # null = still pending
+    outcome: Mapped[str] = mapped_column(String(10), default="")  # reset | dismissed
+    user: Mapped[User] = relationship()
 
 
 class Setting(Base):

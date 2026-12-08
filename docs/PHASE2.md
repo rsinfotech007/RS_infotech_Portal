@@ -8,7 +8,7 @@ The Phase 1 code already has the hooks: the `apps` table has `repo_url` and `bra
 * A status line in plain English: "Installed version a1b2c3d, 12 Mar 14:02", "Installing packages… (refresh in a minute)", "Failed: see details".
 
 ## Data
-* `apps` gains `token_enc` (Fernet, same key as SMTP password), `current_release`, `status` (`idle|installing|failed`), `status_detail`.
+* `apps` gains `token_enc` (Fernet, same `FERNET_KEY`), `current_release`, `status` (`idle|installing|failed`), `status_detail`.
 * New table `app_releases(id, app_id, commit_sha, created_at, status)` (kept to 3 per app).
 * Setting `github_webhook_secret_enc`.
 

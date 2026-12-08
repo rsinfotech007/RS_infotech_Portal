@@ -16,6 +16,6 @@
 | apps | id, slug (unique), name, repo_url, branch, enabled, created_at |
 | company_apps | company_id, app_id (composite PK, cascade) |
 | audit_log | id, at, actor, ip, action, detail (pruned after 180 days) |
-| password_resets | id, user_id (cascade), token_hash (sha256, unique), expires_at, used_at, created_at |
-| settings | key (PK), value (SMTP details, SMTP password encrypted, `admin_2fa`, `last_prune`) |
+| password_requests | id, user_id (cascade), created_at, done_at (null = pending), outcome (`reset`/`dismissed`); pruned after 180 days |
+| settings | key (PK), value (`admin_2fa`, `last_prune`) |
 | login_attempts | id, at, ip, username, ok (pruned after 1 day) |

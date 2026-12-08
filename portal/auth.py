@@ -1,6 +1,5 @@
-"""Login, logout, 2-step, forgot/reset, change password, first-run setup. No registration route exists."""
+"""Login, logout, 2-step, forgot (admin is told), change password, first-run setup. No registration route exists."""
 import hmac
-from datetime import timedelta
 from urllib.parse import urlsplit
 
 from flask import Blueprint, abort, current_app, flash, g, redirect, render_template, request, url_for
@@ -8,7 +7,7 @@ from sqlalchemy import func, select
 
 from . import security, services
 from .db import Session, utcnow
-from .models import PasswordReset, User
+from .models import PasswordRequest, User
 
 bp = Blueprint("auth", __name__)
 GENERIC = "That username and password do not match. Please check them and try again."
@@ -172,70 +171,25 @@ def change_password_admin():
     return change_pw_view()
 
 
-# ---- forgot / reset --------------------------------------------------------
+# ---- forgot password: tell the administrator, nothing else -------------------
 @bp.route("/forgot", methods=["GET", "POST"])
 def forgot():
     if request.method == "GET":
         return render_template("forgot.html")
     username = norm(request.form.get("username"))
-    user = Session.scalar(select(User).where(User.username == username))
-    if user and user.email and not user.disabled:
-        recent = Session.scalar(select(func.count()).where(PasswordReset.user_id == user.id, PasswordReset.created_at > utcnow() - timedelta(hours=1)))
-        if recent < 3:
-            raw, h = security.new_token()
-            Session.add(PasswordReset(user_id=user.id, token_hash=h, expires_at=utcnow() + timedelta(minutes=30)))
+    ip = services.client_ip(request.environ, current_app.config["TRUST_X_FORWARDED_FOR"])
+    key = ("#f:" + username)[:64]  # per-username limit, kept apart from login failures
+    if username and not services.throttled(ip, key):  # 5 per username and 20 per IP in 15 minutes
+        services.record_attempt(ip, key, False)
+        user = Session.scalar(select(User).where(User.username == username))
+        pending = PasswordRequest.done_at.is_(None)
+        if (user and not user.disabled
+                and not Session.scalar(select(PasswordRequest.id).where(PasswordRequest.user_id == user.id, pending))
+                and Session.scalar(select(func.count()).where(pending)) < services.MAX_PENDING_REQUESTS):
+            Session.add(PasswordRequest(user_id=user.id))
             Session.commit()
             services.audit("reset_requested", "", actor=user.username)
-            link = f"{current_app.config['PORTAL_URL']}/reset/{raw}"
-            body = f"Hello {user.username},\n\nOpen this link to choose a new password. It works once and expires in 30 minutes:\n{link}\n\nIf you did not ask for this, ignore this email."
-            to = user.email
-
-            def send():  # after the page is sent, so the response time is the same for unknown names
-                try:
-                    services.send_mail(to, "Reset your R&S Info Tech password", body)
-                except Exception as exc:
-                    services.audit("mail_failed", f"{type(exc).__name__}", actor="system")
-            if current_app.testing:
-                send()
-            else:
-                g.after_send = send
-    resp = current_app.make_response(render_template("forgot.html", done=True))
-    if getattr(g, "after_send", None):
-        resp.call_on_close(g.after_send)
-    return resp
-
-
-def _valid_reset(raw):
-    r = Session.scalar(select(PasswordReset).where(PasswordReset.token_hash == security.token_hash(raw)))
-    if not r or r.used_at or r.expires_at < utcnow():
-        return None, None
-    u = Session.get(User, r.user_id)
-    return (r, u) if u and not u.disabled else (None, None)
-
-
-@bp.route("/reset/<token>", methods=["GET", "POST"])
-def reset(token):
-    r, user = _valid_reset(token)
-    if not r:
-        return render_template("message.html", title="This link no longer works",
-                               text="It has expired or was already used. Please ask for a new one."), 410
-    if request.method == "POST":
-        new, again = request.form.get("new", ""), request.form.get("again", "")
-        err = "The two passwords are not the same." if new != again else security.password_problem(new, user.username)
-        if err:
-            return render_template("reset.html", error=err), 400
-        user.password_hash = security.hash_password(new)
-        user.must_change_password = False
-        user.session_version += 1
-        user.failed_count = 0
-        services.clear_failures(user.username)
-        for other in Session.scalars(select(PasswordReset).where(PasswordReset.user_id == user.id, PasswordReset.used_at.is_(None))):
-            other.used_at = utcnow()
-        Session.commit()
-        services.audit("password_reset", "via email link", actor=user.username)
-        flash("Your password has been changed. Please log in.", "ok")
-        return redirect(url_for("auth.admin_login" if user.role == "admin" else "auth.login"))
-    return render_template("reset.html")
+    return render_template("forgot.html", done=True)  # identical for known and unknown names
 
 
 # ---- first run -------------------------------------------------------------
@@ -255,15 +209,15 @@ def setup():
     if not hmac.compare_digest(f.get("setup_token", ""), token):
         services.record_attempt(ip, "#setup", False)
         err = "The setup code is not correct."
-    elif not username or not f.get("email"):
-        err = "Please fill in every box."
+    elif not username:
+        err = "Please type a username."
     elif f.get("password") != f.get("again"):
         err = "The two passwords are not the same."
     else:
         err = security.password_problem(f.get("password", ""), username)
     if err:
         return render_template("setup.html", error=err), 400
-    Session.add(User(username=username, email=f["email"].strip()[:190], role="admin", must_change_password=False,
+    Session.add(User(username=username, email=f.get("email", "").strip()[:190], role="admin", must_change_password=False,
                      password_hash=security.hash_password(f["password"])))
     Session.commit()
     services.sync_apps()

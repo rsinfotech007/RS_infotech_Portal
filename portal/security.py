@@ -73,16 +73,7 @@ def temp_password():
     return "".join(secrets.choice(TEMP_ALPHABET) for _ in range(14))
 
 
-# ---- tokens, encryption, totp ---------------------------------------------
-def new_token():
-    raw = secrets.token_urlsafe(32)
-    return raw, token_hash(raw)
-
-
-def token_hash(raw):
-    return hashlib.sha256(raw.encode()).hexdigest()
-
-
+# ---- encryption, totp ------------------------------------------------------
 def _fernet():
     from cryptography.fernet import Fernet
     return Fernet(_cfg["fernet"])

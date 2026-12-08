@@ -5,7 +5,7 @@
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}"></head><body>
 <header class="top"><a href="{{ url_for('admin.dashboard') if me and kind == 'admin' else url_for('auth.index') }}"><img src="{{ url_for('static', filename='logo.png') }}" alt="R&amp;S Info Tech" height="48"></a>
 {% if me %}<nav>
-{% if kind == 'admin' %}<a href="{{ url_for('admin.dashboard') }}">Home</a><a href="{{ url_for('admin.companies') }}">Companies</a><a href="{{ url_for('admin.users') }}">Users</a><a href="{{ url_for('admin.apps') }}">Apps</a><a href="{{ url_for('admin.activity') }}">Activity</a><a href="{{ url_for('admin.settings') }}">Settings</a><a href="{{ url_for('admin.diagnostics_page') }}">Diagnostics</a>
+{% if kind == 'admin' %}<a href="{{ url_for('admin.dashboard') }}">Home</a><a href="{{ url_for('admin.companies') }}">Companies</a><a href="{{ url_for('admin.users') }}">Users</a><a href="{{ url_for('admin.requests_list') }}">Requests</a><a href="{{ url_for('admin.apps') }}">Apps</a><a href="{{ url_for('admin.activity') }}">Activity</a><a href="{{ url_for('admin.settings') }}">Settings</a><a href="{{ url_for('admin.diagnostics_page') }}">Diagnostics</a>
 {% else %}<a href="{{ url_for('auth.apps') }}">My apps</a><a href="{{ url_for('auth.change_password') }}">Change password</a>{% endif %}
 <form method="post" action="{{ url_for('auth.logout') if kind == 'user' else '/admin/logout' }}" style="margin:0">{% include "_csrf.html" %}<button class="btn alt" style="margin:0;min-height:40px;padding:6px 16px">Log out</button></form>
 </nav>{% endif %}</header>

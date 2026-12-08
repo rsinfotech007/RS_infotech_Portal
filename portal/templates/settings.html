@@ -1,12 +1,5 @@
 {% extends "base.html" %}{% block title %}Settings{% endblock %}
 {% block body %}<h1>Settings</h1>
-<div class="card"><form method="post">{% include "_csrf.html" %}<h2>Email details</h2><p class="muted">Used to send “forgot password” links. Ask your email provider if you are not sure.</p>
-<label for="h">Mail server</label><input id="h" name="smtp_host" type="text" value="{{ c.host }}">
-<label for="po">Port</label><input id="po" name="smtp_port" type="text" inputmode="numeric" value="{{ c.port or '587' }}">
-<label for="s">Security</label><select id="s" name="smtp_security"><option value="starttls" {{ 'selected' if c.security in ('', 'starttls') }}>STARTTLS (usually port 587)</option><option value="ssl" {{ 'selected' if c.security == 'ssl' }}>SSL (usually port 465)</option><option value="none" {{ 'selected' if c.security == 'none' }}>None</option></select>
-<label for="us">Email username</label><input id="us" name="smtp_user" type="text" value="{{ c.user }}">
-<label for="pw">Email password {% if has_pw %}(saved — leave empty to keep it){% endif %}</label><input id="pw" name="smtp_password" type="password" autocomplete="new-password">
-<label for="f">“From” address</label><input id="f" name="smtp_from" type="email" value="{{ c.from }}">
-<h2>Administrator sign-in</h2><label class="check"><input type="checkbox" name="admin_2fa" {{ 'checked' if two_step }}> Ask administrators for a 6-digit code from their phone when they log in</label>
-<button>Save settings</button></form></div>
-<div class="card"><h2>Check that email works</h2><form method="post" action="{{ url_for('admin.test_email') }}">{% include "_csrf.html" %}<p>Sends a test message to your own address ({{ me.email }}). Save the settings first.</p><button class="alt btn">Send test email</button></form></div>{% endblock %}
+<div class="card"><form method="post">{% include "_csrf.html" %}<h2>Administrator sign-in</h2>
+<label class="check"><input type="checkbox" name="admin_2fa" {{ 'checked' if two_step }}> Ask administrators for a 6-digit code from their phone when they log in</label>
+<button>Save settings</button></form></div>{% endblock %}

@@ -1,4 +1,4 @@
-"""Small shared helpers: audit, settings, throttling, pruning, apps folder sync, mail."""
+"""Small shared helpers: audit, settings, throttling, pruning, apps folder sync."""
 import json
 import os
 from datetime import timedelta
@@ -8,11 +8,12 @@ from sqlalchemy import delete, func, select
 
 from . import db, security
 from .db import Session, utcnow
-from .models import App, AuditLog, LoginAttempt, PasswordReset, Setting, User
+from .models import App, AuditLog, LoginAttempt, PasswordRequest, Setting, User
 
 APPS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "apps")
 WINDOW = timedelta(minutes=15)
 MAX_FAIL_USER, MAX_FAIL_IP = 5, 20
+MAX_PENDING_REQUESTS = 200
 
 
 def client_ip(environ, trust_xff=False):
@@ -78,7 +79,7 @@ def maybe_prune():
     now = utcnow()
     Session.execute(delete(AuditLog).where(AuditLog.at < now - timedelta(days=180)))
     Session.execute(delete(LoginAttempt).where(LoginAttempt.at < now - timedelta(days=1)))
-    Session.execute(delete(PasswordReset).where(PasswordReset.expires_at < now - timedelta(days=1)))
+    Session.execute(delete(PasswordRequest).where(PasswordRequest.created_at < now - timedelta(days=180)))
     Session.commit()
 
 
@@ -118,48 +119,3 @@ def paginate(stmt, page, per=25):
 
 def active_admin_count():
     return Session.scalar(select(func.count()).where(User.role == "admin", User.disabled.is_(False)))
-
-
-# ---- mail ------------------------------------------------------------------
-def smtp_config():
-    c = {k: get_setting("smtp_" + k) for k in ("host", "port", "user", "from", "security")}
-    enc = get_setting("smtp_password_enc")
-    c["password"] = security.decrypt(enc) if enc else ""
-    return c
-
-
-def _smtp_connect(c):
-    import smtplib
-    port = int(c["port"] or 587)
-    s = smtplib.SMTP_SSL(c["host"], port, timeout=10) if c["security"] == "ssl" else smtplib.SMTP(c["host"], port, timeout=10)
-    if c["security"] == "starttls":
-        s.starttls()
-    if c["user"]:
-        s.login(c["user"], c["password"])
-    return s
-
-
-def smtp_test():
-    c = smtp_config()
-    if not c["host"]:
-        return False, "No email server has been entered yet (Settings page)."
-    try:
-        _smtp_connect(c).quit()
-        return True, f"Connected and signed in to {c['host']}."
-    except Exception as e:  # shown to the admin in plain words
-        return False, f"Could not connect: {type(e).__name__}: {e}"
-
-
-def send_mail(to, subject, body):
-    from email.message import EmailMessage
-    c = smtp_config()
-    if not c["host"]:
-        raise RuntimeError("email is not set up")
-    m = EmailMessage()
-    m["From"], m["To"], m["Subject"] = c["from"] or c["user"], to, subject
-    m.set_content(body)
-    s = _smtp_connect(c)
-    s.send_message(m)
-    s.quit()
-
-

@@ -3,10 +3,11 @@ import re
 
 from flask import Blueprint, abort, current_app, flash, g, redirect, render_template, request, url_for
 from sqlalchemy import func, select
+from sqlalchemy.orm import joinedload
 
 from . import diagnostics, security, services
-from .db import Session
-from .models import App, AuditLog, Company, User
+from .db import Session, utcnow
+from .models import App, AuditLog, Company, PasswordRequest, User
 
 bp = Blueprint("admin", __name__, url_prefix="/admin")
 
@@ -47,7 +48,8 @@ def slip(user, password, heading):
 def dashboard():
     counts = {n: Session.scalar(select(func.count()).select_from(m)) for n, m in (("companies", Company), ("users", User), ("apps", App))}
     recent = Session.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(5)).all()
-    return render_template("dashboard.html", counts=counts, recent=recent, smtp_missing=not services.get_setting("smtp_host"))
+    pending = Session.scalar(select(func.count()).where(PasswordRequest.done_at.is_(None)))
+    return render_template("dashboard.html", counts=counts, recent=recent, pending=pending)
 
 
 # ---- companies -------------------------------------------------------------
@@ -130,8 +132,8 @@ def user_new():
         email = f.get("email", "").strip()[:190]
         if not re.fullmatch(r"[a-z0-9._@-]{3,64}", username):
             bad("The username needs 3 or more letters or numbers (no spaces).")
-        elif not email or "@" not in email:
-            bad("Please type an email address. It is used if the person forgets the password.")
+        elif email and "@" not in email:
+            bad("That email address does not look right.")
         elif Session.scalar(select(User).where(User.username == username)):
             bad("That username is already taken.")
         elif role == "user" and not Session.get(Company, cid or 0):
@@ -147,6 +149,21 @@ def user_new():
     return render_template("user_form.html", companies=companies_, cid=request.args.get("company", type=int))
 
 
+def give_password(u):
+    """New temporary password for u (shown once by the caller). Also answers any waiting request."""
+    pw = security.temp_password()
+    u.password_hash = security.hash_password(pw)
+    u.must_change_password = True
+    u.session_version += 1
+    u.failed_count = 0
+    services.clear_failures(u.username)
+    for r in Session.scalars(select(PasswordRequest).where(PasswordRequest.user_id == u.id, PasswordRequest.done_at.is_(None))):
+        r.done_at, r.outcome = utcnow(), "reset"
+    Session.commit()
+    services.audit("password_given", f"new temporary password for {u.username}")
+    return pw
+
+
 @bp.route("/users/<int:uid>")
 def user_view(uid):
     u = Session.get(User, uid) or abort404()
@@ -159,15 +176,7 @@ def user_action(uid, action):
     u = Session.get(User, uid) or abort404()
     me = g.user
     if action == "reset":
-        pw = security.temp_password()
-        u.password_hash = security.hash_password(pw)
-        u.must_change_password = True
-        u.session_version += 1
-        u.failed_count = 0
-        services.clear_failures(u.username)
-        Session.commit()
-        services.audit("password_given", f"new temporary password for {u.username}")
-        return slip(u, pw, "New password created")
+        return slip(u, give_password(u), "New password created")
     if action == "toggle":
         if not u.disabled and u.role == "admin" and (u.id == me.id or services.active_admin_count() <= 1):
             bad("You cannot switch off the last working administrator, or yourself.")
@@ -214,6 +223,29 @@ def user_action(uid, action):
     return back("admin.user_view", uid=uid)
 
 
+# ---- password requests ---------------------------------------------------
+@bp.route("/requests")
+def requests_list():
+    stmt = (select(PasswordRequest).where(PasswordRequest.done_at.is_(None)).order_by(PasswordRequest.id)
+            .options(joinedload(PasswordRequest.user).joinedload(User.company)))
+    return render_template("requests.html", pg=services.paginate(stmt, page()))
+
+
+@bp.post("/requests/<int:rid>/<action>")
+def request_action(rid, action):
+    r = Session.get(PasswordRequest, rid) or abort404()
+    if r.done_at or action not in ("reset", "dismiss"):
+        bad("That request was already handled.")
+        return back("admin.requests_list")
+    if action == "reset":
+        return slip(r.user, give_password(r.user), "New password created")
+    r.done_at, r.outcome = utcnow(), "dismissed"
+    Session.commit()
+    services.audit("request_dismissed", r.user.username)
+    ok("The request was dismissed.")
+    return back("admin.requests_list")
+
+
 # ---- apps ------------------------------------------------------------------
 @bp.route("/apps")
 def apps():
@@ -240,32 +272,11 @@ def activity():
 @bp.route("/settings", methods=["GET", "POST"])
 def settings():
     if request.method == "POST":
-        f = request.form
-        pw = f.get("smtp_password", "")
-        if f.get("smtp_port", "587") and not f.get("smtp_port", "587").isdigit():
-            bad("The port must be a number, for example 587.")
-            return back("admin.settings")
-        for k in ("host", "port", "user", "from"):
-            services.set_setting("smtp_" + k, f.get("smtp_" + k, "").strip())
-        services.set_setting("smtp_security", f.get("smtp_security") if f.get("smtp_security") in ("starttls", "ssl", "none") else "starttls")
-        if pw:
-            services.set_setting("smtp_password_enc", security.encrypt(pw))
-        services.set_setting("admin_2fa", "1" if f.get("admin_2fa") else "0")
-        services.audit("settings_changed", "email details / two-step login")
+        services.set_setting("admin_2fa", "1" if request.form.get("admin_2fa") else "0")
+        services.audit("settings_changed", "two-step login")
         ok("Settings saved.")
         return back("admin.settings")
-    c = services.smtp_config()
-    return render_template("settings.html", c=c, has_pw=bool(c["password"]), two_step=services.get_setting("admin_2fa") == "1")
-
-
-@bp.post("/settings/test-email")
-def test_email():
-    try:
-        services.send_mail(g.user.email, "Test email from the portal", "If you can read this, email sending works.")
-        ok(f"A test email was sent to {g.user.email}. Please check your inbox.")
-    except Exception as exc:
-        bad(f"The test email could not be sent: {type(exc).__name__}: {exc}")
-    return back("admin.settings")
+    return render_template("settings.html", two_step=services.get_setting("admin_2fa") == "1")
 
 
 @bp.route("/diagnostics", methods=["GET", "POST"])

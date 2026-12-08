@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block title %}Add a person{% endblock %}
 {% block body %}<h1>Add a person</h1><div class="card"><form method="post">{% include "_csrf.html" %}
 <label for="u">Username (letters and numbers, no spaces)</label><input id="u" name="username" type="text" autocapitalize="none" required>
-<label for="e">Email address</label><input id="e" name="email" type="email" required>
+<label for="e">Email address (optional)</label><input id="e" name="email" type="email">
 <label for="r">What kind of account?</label><select id="r" name="role"><option value="user">Client user (opens the apps)</option><option value="admin">Administrator (manages this portal)</option></select>
 <label for="c">Company (for client users)</label><select id="c" name="company_id"><option value="">— choose —</option>{% for c in companies %}<option value="{{ c.id }}" {{ 'selected' if c.id == cid }}>{{ c.name }}</option>{% endfor %}</select>
 <p class="hint">A temporary password is made for you and shown once. The person must choose their own at the first login.</p>
