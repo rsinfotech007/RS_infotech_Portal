@@ -1,15 +1,18 @@
+{%- set narrow = self.main_class() | trim == 'narrow' -%}
+{%- macro nav(href, label, prefixes) -%}<a href="{{ href }}" {% if request.endpoint and request.endpoint.startswith(prefixes) %}aria-current="page"{% endif %}>{{ label }}</a>{%- endmacro -%}
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{% block title %}{{ title or "Portal" }}{% endblock %} · R&amp;S Info Tech</title>
 <link rel="icon" href="{{ url_for('static', filename='favicon.png') }}">
-<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}"></head><body>
-<header class="top"><a href="{{ url_for('admin.dashboard') if me and kind == 'admin' else url_for('auth.index') }}"><img src="{{ url_for('static', filename='logo.png') }}" alt="R&amp;S Info Tech" height="48"></a>
-{% if me %}<nav>
-{% if kind == 'admin' %}<a href="{{ url_for('admin.dashboard') }}">Home</a><a href="{{ url_for('admin.companies') }}">Companies</a><a href="{{ url_for('admin.users') }}">Users</a><a href="{{ url_for('admin.requests_list') }}">Requests</a><a href="{{ url_for('admin.apps') }}">Apps</a><a href="{{ url_for('admin.activity') }}">Activity</a><a href="{{ url_for('admin.settings') }}">Settings</a><a href="{{ url_for('admin.diagnostics_page') }}">Diagnostics</a>
-{% else %}<a href="{{ url_for('auth.apps') }}">My apps</a><a href="{{ url_for('auth.change_password') }}">Change password</a>{% endif %}
-<form method="post" action="{{ url_for('auth.logout') if kind == 'user' else '/admin/logout' }}" style="margin:0">{% include "_csrf.html" %}<button class="btn alt" style="margin:0;min-height:40px;padding:6px 16px">Log out</button></form>
-</nav>{% endif %}</header>
+<link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}"></head><body{% if narrow %} class="narrow-page"{% endif %}>
+{% if me %}<header class="top"><div class="top-in"><a href="{{ url_for('admin.dashboard') if kind == 'admin' else url_for('auth.index') }}"><img class="logo" src="{{ url_for('static', filename='logo.png') }}" alt="R&amp;S Info Tech" height="46"></a>
+<nav aria-label="Main">
+{% if kind == 'admin' %}{{ nav(url_for('admin.dashboard'), 'Home', ('admin.dashboard',)) }}{{ nav(url_for('admin.companies'), 'Companies', ('admin.compan',)) }}{{ nav(url_for('admin.users'), 'Users', ('admin.user',)) }}{{ nav(url_for('admin.requests_list'), 'Requests', ('admin.request',)) }}{{ nav(url_for('admin.apps'), 'Apps', ('admin.app',)) }}{{ nav(url_for('admin.activity'), 'Activity', ('admin.activity',)) }}{{ nav(url_for('admin.settings'), 'Settings', ('admin.settings', 'admin.webhook')) }}{{ nav(url_for('admin.diagnostics_page'), 'Diagnostics', ('admin.diagnostics',)) }}
+{% else %}{{ nav(url_for('auth.apps'), 'My apps', ('auth.apps',)) }}{{ nav(url_for('auth.change_password'), 'Change password', ('auth.change_password',)) }}{% endif %}
+<form method="post" action="{{ url_for('auth.logout') if kind == 'user' else '/admin/logout' }}">{% include "_csrf.html" %}<button class="btn alt">Log out</button></form>
+</nav></div></header>{% endif %}
 <main class="{% block main_class %}{% endblock %}">
+{% if narrow %}<div class="brand"><img src="{{ url_for('static', filename='logo.png') }}" alt="R&amp;S Info Tech" height="64"></div>{% endif %}
 {% with msgs = get_flashed_messages(with_categories=true) %}{% for cat, m in msgs %}<div class="msg {{ cat }}" role="status">{{ m }}</div>{% endfor %}{% endwith %}
 {% block body %}{% endblock %}
 </main><script src="{{ url_for('static', filename='app.js') }}"></script></body></html>
