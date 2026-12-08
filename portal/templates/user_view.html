@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% block title %}{{ u.username }}{% endblock %}
-{% macro act(name, label, confirm, cls='alt') %}<form method="post" action="{{ url_for('admin.user_action', uid=u.id, action=name) }}" style="display:inline">{% include "_csrf.html" %}<button class="btn {{ cls }}" {% if confirm %}data-confirm="{{ confirm }}"{% endif %}>{{ label }}</button></form>{% endmacro %}
+{% macro act(name, label, confirm, cls='alt') %}<form method="post" action="{{ url_for('admin.user_action', uid=u.id, action=name) }}" class="inline">{% include "_csrf.html" %}<button class="btn {{ cls }}" {% if confirm %}data-confirm="{{ confirm }}"{% endif %}>{{ label }}</button></form>{% endmacro %}
 {% block body %}<h1>{{ u.username }}</h1>
 <div class="card"><p>Email: <b>{{ u.email or '—' }}</b><br>Company: <b>{{ u.company.name if u.company else '—' }}</b><br>
 Type: <b>{{ 'Administrator' if u.role == 'admin' else 'Client user' }}</b><br>Last login: <b>{{ u.last_login_at.strftime('%d %b %Y %H:%M') if u.last_login_at else 'Never' }}</b><br>

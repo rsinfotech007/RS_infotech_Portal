@@ -103,3 +103,6 @@ tbody tr:hover{background:#f8fbff}
   .card{border:0;box-shadow:none;padding:0;margin:0}main{margin:0;max-width:none;padding:0}
   .slip{break-inside:avoid;page-break-inside:avoid}.slip-only{display:block}
 }
+form.inline{display:inline;margin:0}
+.msg+form,.hint+.msg{margin-top:16px}
+.brand img{background:#fff;border-radius:10px;padding:6px 12px;box-shadow:var(--shadow)}

@@ -468,3 +468,9 @@ def test_alembic_migration_builds_the_schema(tmp_path, monkeypatch):
     names = set(inspect(create_engine(url)).get_table_names())
     assert {"companies", "users", "apps", "company_apps", "audit_log", "password_requests", "settings", "login_attempts"} <= names
     assert "password_resets" not in names  # the old token table was empty, so it is dropped
+
+
+def test_templates_have_no_inline_styles():
+    # the Content-Security-Policy (style-src 'self') silently drops them, so layout would break
+    for f in Path(__file__).resolve().parent.parent.glob("portal/templates/*.html"):
+        assert " style=" not in f.read_text(encoding="utf-8"), f.name
