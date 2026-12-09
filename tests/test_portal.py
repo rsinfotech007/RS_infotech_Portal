@@ -474,3 +474,11 @@ def test_templates_have_no_inline_styles():
     # the Content-Security-Policy (style-src 'self') silently drops them, so layout would break
     for f in Path(__file__).resolve().parent.parent.glob("portal/templates/*.html"):
         assert " style=" not in f.read_text(encoding="utf-8"), f.name
+
+
+def test_settings_page_shows_both_cards(env):
+    make_user("boss", "admin")
+    c = env.client(); login(c, "boss", admin=True)
+    html = c.get("/admin/settings").get_data(as_text=True)
+    assert "Administrator sign-in" in html and "Make a new webhook secret" in html
+    assert "<title>Settings · R&amp;S Info Tech</title>" in html  # the title block holds only the title
