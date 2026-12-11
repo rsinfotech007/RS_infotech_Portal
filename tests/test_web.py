@@ -1,0 +1,467 @@
+"""Flask test-client tests: tenant isolation, portal contract, companies, upload, review, workers, attendance."""
+import io
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+import synthetic
+import worker_digitizer_app as web
+from conftest import add_company, add_worker
+from wd_core import attendance as A, db, drafts
+
+ROOT = Path(__file__).resolve().parent.parent
+WED = datetime(2026, 12, 9, 10, 0)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    now = [WED]
+    monkeypatch.setattr(A, "now_ist", lambda: now[0])
+    return now
+
+
+def query(engine, model, **filters):
+    s = db.session(engine)
+    rows = s.query(model).filter_by(**filters).all()
+    s.close()
+    return rows
+
+
+def text(response):
+    return response.get_data(as_text=True)
+
+
+def urls(ids):
+    """Every (method, url) of the app, with the given ids in the <int:> places."""
+    adapter = web.app.url_map.bind("localhost")
+    for rule in web.app.url_map.iter_rules():
+        if rule.endpoint == "static":
+            continue
+        for method in sorted(rule.methods - {"HEAD", "OPTIONS"}):
+            actions = ["in", "out", "clear", "state"] if "action" in rule.arguments else [None]
+            for action in actions:
+                values = {k: ids[k] for k in rule.arguments if k in ids}
+                if action:
+                    values["action"] = action
+                if "name" in rule.arguments:
+                    values["name"] = "form_1.jpg"
+                yield method, adapter.build(rule.endpoint, values, method=method), rule.arguments
+
+
+COMPANY = {"name": "Acme Works", "address_line1": "1 Road", "address_line2": "", "city": "Pune",
+           "state": "Maharashtra", "country": "India", "contact_person": "R Shah", "contact_phone": "+91 98765 43210",
+           "email": "hr@acme.co"}
+
+
+# ---------- tenants and the portal contract ----------
+def test_another_portal_company_gets_404_on_every_record_url(engine, make_client):
+    client_company = add_company(engine, 2, "Secret Ltd")
+    worker = add_worker(engine, "Hidden Person", portal_company=2, client_company_id=client_company)
+    outsider = make_client(company_id=1)
+    tried = 0
+    for method, url, args in urls({"worker_id": worker, "client_id": client_company}):
+        if args & {"worker_id", "client_id"}:
+            tried += 1
+            r = outsider.open(url, method=method, data={**COMPANY, "active": "0", "state": "Working"})
+            assert r.status_code == 404, (method, url, r.status_code)
+    assert tried >= 11
+    for url in ("/", "/workers", "/workers?q=Hidden", "/workers.csv?reveal=1", "/companies", "/attendance",
+                "/accuracy", "/review", f"/attendance?client={client_company}"):
+        body = text(outsider.get(url))
+        assert "Hidden Person" not in body and "Secret Ltd" not in body, url
+    assert query(engine, db.ClientCompany, id=client_company)[0].active is True
+    assert query(engine, db.Attendance) == []
+
+
+def test_no_company_is_forbidden_everywhere_and_no_portal_user_is_an_error(make_client):
+    nobody = make_client(company_id=None)
+    for method, url, _ in urls({"worker_id": 1, "client_id": 1}):
+        assert nobody.open(url, method=method).status_code == 403, url
+    assert web.app.test_client().get("/").status_code == 500
+
+
+def test_posts_need_the_x_requested_with_header(make_client, engine):
+    plain = make_client(header=False)
+    assert plain.post("/companies/new", data=COMPANY).status_code == 403
+    assert query(engine, db.ClientCompany) == []
+
+
+def test_no_response_sets_a_cookie(engine, make_client):
+    client_company = add_company(engine)
+    worker = add_worker(engine, client_company_id=client_company)
+    c = make_client()
+    for method, url, _ in urls({"worker_id": worker, "client_id": client_company}):
+        r = c.open(url, method=method, data=COMPANY)
+        assert "Set-Cookie" not in r.headers, url
+    assert "Set-Cookie" not in c.get("/static/app.css").headers
+
+
+def test_urls_follow_the_mount_prefix(make_client):
+    body = text(make_client().get("/", base_url="http://localhost/worker-digitizer/"))
+    assert 'href="/worker-digitizer/workers"' in body and 'href="/worker-digitizer/static/app.css"' in body
+    assert 'href="/apps"' in body
+
+
+def test_importing_the_app_loads_no_heavy_library():
+    code = ("import sys, worker_digitizer_app; "
+            "bad = [m for m in ('cv2', 'rapidocr', 'onnxruntime', 'fpdf', 'numpy') if m in sys.modules]; "
+            "sys.exit(', '.join(bad) or 0)")
+    done = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+
+
+# ---------- client companies ----------
+def test_add_company_normalises_the_phone_and_starts_empty(engine, make_client):
+    c = make_client()
+    assert "No companies yet" in text(c.get("/companies"))
+    assert c.post("/companies/new", data=COMPANY).status_code == 303
+    saved = query(engine, db.ClientCompany)[0]
+    assert saved.company_id == 1 and saved.contact_phone == "9876543210" and saved.active
+
+
+def test_india_requires_a_listed_state_and_other_countries_take_free_text(engine, make_client):
+    c = make_client()
+    r = c.post("/companies/new", data={**COMPANY, "state": "Atlantis"})
+    assert r.status_code == 422 and "Choose a state or union territory" in text(r)
+    assert c.post("/companies/new", data={**COMPANY, "name": "Abroad", "country": "Nepal", "state": "Bagmati Zone",
+                                          "contact_phone": "+977 1 4412345"}).status_code == 303
+    assert query(engine, db.ClientCompany)[0].state == "Bagmati Zone"
+
+
+@pytest.mark.parametrize("field,value", [("name", "A"), ("name", "x" * 81), ("contact_phone", "1234567890"),
+                                         ("email", "someone"), ("email", "a@@b.co"), ("city", ""), ("country", "Narnia")])
+def test_company_fields_are_validated(make_client, field, value):
+    r = make_client().post("/companies/new", data={**COMPANY, field: value})
+    assert r.status_code == 422 and 'class="error"' in text(r)
+
+
+def test_duplicate_company_name_is_rejected_in_any_case_per_portal_company(engine, make_client):
+    c = make_client()
+    c.post("/companies/new", data=COMPANY)
+    r = c.post("/companies/new", data={**COMPANY, "name": "  ACME   works "})
+    assert r.status_code == 422 and "already have a company" in text(r)
+    assert make_client(company_id=2).post("/companies/new", data=COMPANY).status_code == 303
+    assert len(query(engine, db.ClientCompany)) == 2
+
+
+def test_upload_with_no_company_offers_to_add_one(make_client):
+    body = text(make_client().get("/"))
+    assert "Add your first company" in body and 'type="file"' not in body
+
+
+def test_deactivated_companies_leave_the_dropdowns_but_stay_on_workers(engine, make_client):
+    gone, kept = add_company(engine, name="Gone Co"), add_company(engine, name="Kept Co")
+    worker = add_worker(engine, client_company_id=gone)
+    c = make_client()
+    assert c.post(f"/companies/{gone}/active", data={"active": "0"}).status_code == 303
+    for url in ("/", "/attendance", "/workers"):
+        assert f'<option value="{gone}"' not in text(c.get(url)), url
+    assert f'<option value="{kept}"' in text(c.get("/"))
+    assert "Gone Co" in text(c.get(f"/workers/{worker}"))
+    r = c.post("/upload", data={"client_company_id": str(gone)})
+    assert r.status_code == 422 and "Choose the company first" in text(r)
+
+
+# ---------- upload and review ----------
+def test_upload_read_review_save(engine, make_client, tmp_path):
+    client_company = add_company(engine)
+    c = make_client()
+    r = c.post("/upload", data={"client_company_id": str(client_company),
+                                "aadhaar": (io.BytesIO(synthetic.aadhaar()), "a.png")})
+    assert r.status_code == 303, text(r)
+    folders = list(web.app.config["TMP_DIR"].iterdir())
+    assert len(folders) == 1
+    page = text(c.get("/review"))
+    assert f'value="{synthetic.AADHAAR}"' in page and f'<option value="{client_company}" selected' in page
+    assert c.get("/review/file/aadhaar_1.jpg").status_code == 200
+    assert c.get("/review/file/draft.json").status_code == 404
+    for other in (make_client(user_id=2), make_client(company_id=2)):
+        assert other.get("/review/file/aadhaar_1.jpg").status_code == 404
+        assert synthetic.AADHAAR not in text(other.get("/review"))
+    form = {**record(), "draft": folders[0].name, "client_company_id": str(client_company), "aadhaar_no": synthetic.AADHAAR}
+    assert c.post("/review/save", data=form).status_code == 303
+    assert not folders[0].exists()
+    assert query(engine, db.Worker)[0].client_company_id == client_company
+    assert query(engine, db.Correction)
+
+
+def record(**changes):
+    values = {k: "Value" for k, *_ in web.FIELDS if web.FIELD_BY_KEY[k]["required"]}
+    values.update(name="Asha Devi", dob="01/02/1990", joining_date="01/12/2026", marital_status="Married",
+                  mobile="9876543210", aadhaar_no=synthetic.AADHAAR, current_salary="15000", consent="1")
+    values.update(changes)
+    return values
+
+
+def start_blank(c):
+    assert c.post("/review/blank").status_code == 303
+    return next(web.app.config["TMP_DIR"].iterdir()).name
+
+
+def test_review_needs_company_consent_and_required_fields(engine, make_client):
+    mine, theirs = add_company(engine), add_company(engine, 2, "Other Co")
+    c = make_client()
+    draft = start_blank(c)
+    page = text(c.get("/review"))
+    assert 'name="pf_no"' in page and 'name="esic_no"' in page
+    for form, message in [({}, "Fix: "), ({"client_company_id": str(theirs)}, "Choose a company")]:
+        r = c.post("/review/save", data={**record(), "draft": draft, **form})
+        assert r.status_code == 422 and message in text(r)
+    r = c.post("/review/save", data={**record(consent=""), "draft": draft, "client_company_id": str(mine)})
+    assert r.status_code == 422 and "permission box" in text(r)
+    assert query(engine, db.Worker) == []
+    assert 'value="Asha Devi"' in text(c.get("/review"))   # typed values survive leaving the page
+
+
+def test_photo_is_stored_small_and_duplicate_aadhaar_needs_a_tick(engine, make_client):
+    mine = add_company(engine)
+    c = make_client()
+    draft = start_blank(c)
+    form = {**record(), "draft": draft, "client_company_id": str(mine)}
+    r = c.post("/review/save", data={**form, "new_photo": (io.BytesIO(synthetic.form()), "p.png")})
+    assert r.status_code == 303, text(r)
+    from PIL import Image
+    worker = query(engine, db.Worker)[0]
+    photo = query(engine, db.Document, worker_id=worker.id)[0]
+    assert max(Image.open(io.BytesIO(photo.data)).size) <= 400
+    assert c.get(f"/workers/{worker.id}/photo").mimetype == "image/jpeg"
+    assert c.get(f"/workers/{worker.id}/pdf").data[:5] == b"%PDF-"
+    draft = start_blank(c)
+    form["draft"] = draft
+    r = c.post("/review/save", data=form)
+    assert r.status_code == 422 and "already saved as worker" in text(r)
+    assert c.post("/review/save", data={**form, "duplicate_ok": synthetic.AADHAAR}).status_code == 303
+    assert len(query(engine, db.Worker)) == 2
+
+
+def test_expired_draft_keeps_what_was_typed(make_client):
+    c = make_client()
+    r = c.post("/review/save", data={**record(name="Typed Name"), "draft": "gone"})
+    assert r.status_code == 303 and "expired=1" in r.headers["Location"]
+    assert 'value="Typed Name"' in text(c.get("/review"))
+
+
+def test_old_drafts_are_swept(tmp_path):
+    folder = drafts.new(tmp_path, 1, 1)
+    drafts.blank(folder)
+    drafts.sweep(tmp_path)
+    assert folder.exists()
+    drafts.sweep(tmp_path, max_age=-1)
+    assert not folder.exists()
+
+
+def test_only_one_ocr_job_at_a_time(engine, make_client):
+    mine = add_company(engine)
+    with web.ocr_lock:
+        r = make_client().post("/upload", data={"client_company_id": str(mine),
+                                                "pan": (io.BytesIO(synthetic.aadhaar()), "a.png")})
+    assert r.status_code == 503 and "try again in a minute" in text(r)
+
+
+def test_too_large_a_request_is_refused(make_client, monkeypatch):
+    monkeypatch.setitem(web.app.config, "MAX_CONTENT_LENGTH", 100)
+    assert make_client().post("/companies/new", data={"name": "x" * 500}).status_code == 413
+
+
+# ---------- workers ----------
+def test_aadhaar_is_masked_until_asked_and_text_is_escaped(engine, make_client):
+    worker = add_worker(engine, "<script>x</script>", aadhaar_no="123412341234", designation="=1+1")
+    c = make_client()
+    for url in ("/workers", "/workers.csv", f"/workers/{worker}"):
+        body = text(c.get(url))
+        assert "123412341234" not in body and "XXXX XXXX 1234" in body, url
+    assert "123412341234" in text(c.get("/workers.csv?reveal=1"))
+    assert "'=1+1" in text(c.get("/workers.csv"))                      # no spreadsheet formulas
+    assert "<script>x" not in text(c.get(f"/workers/{worker}"))
+
+
+def test_workers_paginate_at_25_and_filter(engine, make_client):
+    for i in range(27):
+        add_worker(engine, f"Person {i:02d}")
+    c = make_client()
+    assert "Page 1 of 2" in text(c.get("/workers"))
+    assert "Person 00" in text(c.get("/workers?page=2")) and "Person 00" not in text(c.get("/workers"))
+    assert "1 of 27 workers" in text(c.get("/workers?q=person+07"))
+
+
+def test_edit_salary_pf_esic(engine, make_client):
+    worker = add_worker(engine)
+    c = make_client()
+    assert c.post(f"/workers/{worker}/edit", data={"current_salary": "abc"}).status_code == 422
+    assert c.post(f"/workers/{worker}/edit", data={"current_salary": "18000", "pf_no": "PF1"}).status_code == 303
+    assert query(engine, db.FieldValue, worker_id=worker, field="pf_no")[0].value == "PF1"
+
+
+# ---------- attendance ----------
+def test_in_out_clear_and_sunday(engine, make_client, clock):
+    worker = add_worker(engine, "Asha Devi")
+    c = make_client()
+    assert f"/attendance/{worker}/in" in text(c.get("/attendance"))
+    assert c.post(f"/attendance/{worker}/in").status_code == 303
+    clock[0] = datetime(2026, 12, 9, 18, 15)
+    page = text(c.get("/attendance"))
+    assert f"/attendance/{worker}/out" in page and f"/attendance/{worker}/in" not in page
+    c.post(f"/attendance/{worker}/out")
+    assert "8h 15m" in text(c.get("/attendance"))
+    c.post(f"/attendance/{worker}/clear")
+    assert query(engine, db.Attendance)[0].in_time is None
+    clock[0] = datetime(2026, 12, 13, 10, 0)   # a Sunday
+    assert f"/attendance/{worker}/in" not in text(c.get("/attendance"))
+    c.post(f"/attendance/{worker}/state", data={"state": "Working"})
+    assert f"/attendance/{worker}/in" in text(c.get("/attendance"))
+
+
+def test_month_view_pay_calculation_and_save(engine, make_client, clock):
+    worker = add_worker(engine, current_salary="20800")
+    s = db.session(engine)
+    A.mark_in(s, 1, worker, WED)
+    A.mark_out(s, 1, worker, datetime(2026, 12, 9, 20, 0))   # 10 h: 2 h overtime
+    s.close()
+    c = make_client()
+    page = text(c.get(f"/attendance/{worker}"))
+    assert "2h 00m" in page and 'value="27"' in page          # Dec 2026: 31 days minus 4 Sundays
+    form = {"salary": "20800", "days": "26", "hours": "8", "rate": "2", "action": "calc"}
+    page = text(c.post(f"/attendance/{worker}?month=2026-12", data=form))
+    assert "₹100.00" in page and "₹400.00" in page
+    assert query(engine, db.PaySetting) == []                 # calculating saves nothing
+    c.post(f"/attendance/{worker}", data={**form, "salary": "24960", "action": "save"})
+    assert query(engine, db.PaySetting)[0].ot_multiplier == 2
+    assert query(engine, db.FieldValue, worker_id=worker, field="current_salary")[0].value == "24960"
+    assert c.post(f"/attendance/{worker}", data={**form, "salary": "x", "action": "save"}).status_code == 422
+
+
+def test_accuracy_counts_only_this_company(engine, make_client):
+    s = db.session(engine)
+    s.add(db.Correction(company_id=1, field="name", source="aadhaar/ocr", confidence=1, was_changed=False))
+    s.add(db.Correction(company_id=1, field="name", source="aadhaar/ocr", confidence=1, was_changed=True))
+    s.add(db.Correction(company_id=2, field="dob", source="pan/ocr", confidence=1, was_changed=True))
+    s.commit()
+    s.close()
+    page = text(make_client().get("/accuracy"))
+    assert "50%" in page and "pan/ocr" not in page
+
+
+def test_india_list_is_complete():
+    from wd_core import companies
+    assert len(companies.STATES) == 28 and len(companies.UNION_TERRITORIES) == 8
+    assert len(set(companies.COUNTRIES)) == len(companies.COUNTRIES) >= 195
+
+
+def test_company_deactivated_after_upload_can_still_be_saved(engine, make_client):
+    mine, closed = add_company(engine), add_company(engine, name="Closed Co", active=False)
+    c = make_client()
+    draft = start_blank(c)
+    folder = web.app.config["TMP_DIR"] / draft
+    drafts.blank(folder, {"client_company_id": mine})                       # as after an upload for `mine`
+    c.post(f"/companies/{mine}/active", data={"active": "0"})
+    r = c.post("/review/save", data={**record(), "draft": draft, "client_company_id": str(closed)})
+    assert r.status_code == 422 and "Choose a company" in text(r)           # some other closed company: no
+    r = c.post("/review/save", data={**record(), "draft": draft, "client_company_id": str(mine)})
+    assert r.status_code == 303, text(r)
+    r = c.post(f"/companies/{mine}/edit", data={**COMPANY, "name": "closed co"})
+    assert r.status_code == 422 and f'action="/companies/{mine}/edit"' in text(r)
+
+
+def test_attendance_company_filter_and_a_month_without_salary(engine, make_client, clock):
+    a, b = add_company(engine, name="A Co"), add_company(engine, name="B Co")
+    first = add_worker(engine, "First", client_company_id=a, current_salary="")
+    add_worker(engine, "Second", client_company_id=b)
+    c = make_client()
+    page = text(c.get(f"/attendance?client={b}"))
+    assert "Second" in page and "First" not in page
+    page = text(c.get(f"/attendance/{first}"))
+    assert "Enter a salary" in page
+
+
+def test_remark_can_be_changed_on_the_worker_page(engine, make_client, clock):
+    worker = add_worker(engine, "Asha Devi")
+    c = make_client()
+    page = text(c.get(f"/workers/{worker}"))
+    assert f'action="/workers/{worker}/remark"' in page and "<option selected>Working</option>" in page
+    for remark in ("On Leave", "Left", "Working"):
+        assert c.post(f"/workers/{worker}/remark", data={"remark": remark}).status_code == 303
+        assert f"<option selected>{remark}</option>" in text(c.get(f"/workers/{worker}"))
+        assert ("Asha Devi" in text(c.get("/attendance"))) == (remark == "Working")   # only Working is marked
+    assert c.post(f"/workers/{worker}/remark", data={"remark": "Gone"}).status_code == 422
+    assert c.post(f"/workers/{worker}/remark", data={"remark": "Left", "end_date": "soon"}).status_code == 422
+
+
+def test_a_passed_end_date_is_not_silently_overridden(engine, make_client, clock):
+    worker = add_worker(engine, remark="Left", end_date="01/12/2026")
+    c = make_client()
+    r = c.post(f"/workers/{worker}/remark", data={"remark": "Working", "end_date": "01/12/2026"})
+    assert r.status_code == 422 and "has passed" in text(r)
+    assert c.post(f"/workers/{worker}/remark", data={"remark": "Working", "end_date": ""}).status_code == 303
+    assert "<option selected>Working</option>" in text(c.get(f"/workers/{worker}"))
+
+
+def test_gst_number_is_checked_saved_and_listed_with_every_field(engine, make_client):
+    c = make_client()
+    r = c.post("/companies/new", data={**COMPANY, "gst_number": "27AAPFU0939F1ZW"})
+    assert r.status_code == 422 and "not a valid GST number" in text(r)
+    full = {**COMPANY, "gst_number": " 27aapfu0939f1zv ", "address_line2": "Near the Mill"}
+    assert c.post("/companies/new", data=full).status_code == 303
+    page = text(c.get("/companies"))
+    for shown in ("27AAPFU0939F1ZV", "1 Road, Near the Mill", "Pune", "Maharashtra", "India", "R Shah",
+                  "9876543210", "hr@acme.co"):
+        assert shown in page, shown
+    assert "Acme Works" in text(c.get("/companies?q=27aapfu"))
+    assert c.post("/companies/new", data={**COMPANY, "name": "Abroad", "country": "Nepal", "state": "Bagmati",
+                                          "contact_phone": "14412345", "gst_number": "ANY-123"}).status_code == 303
+
+
+def test_gst_column_is_added_to_an_existing_table(tmp_path):
+    from sqlalchemy import create_engine, inspect, text as sql
+    old = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
+    with old.begin() as c:
+        c.execute(sql("CREATE TABLE worker_digitizer_client_companies (id INTEGER PRIMARY KEY, company_id INTEGER)"))
+        c.execute(sql("INSERT INTO worker_digitizer_client_companies (company_id) VALUES (1)"))
+    db.session(old).close()
+    assert "gst_number" in {c["name"] for c in inspect(old).get_columns("worker_digitizer_client_companies")}
+    with old.connect() as c:
+        assert c.execute(sql("SELECT gst_number FROM worker_digitizer_client_companies")).scalar() == ""
+    old.dispose()
+
+
+def test_month_view_names_sundays(engine, make_client, clock):
+    worker = add_worker(engine)
+    c = make_client()
+    page = text(c.get(f"/attendance/{worker}"))
+    assert page.count("<td>Sunday</td>") == 4 and "<td>Holiday</td>" not in page      # December 2026
+    clock[0] = datetime(2026, 12, 13, 10, 0)   # today's table on a Sunday: Holiday, changeable to Working
+    assert "<option selected>Holiday</option>" in text(c.get("/attendance"))
+    c.post(f"/attendance/{worker}/state", data={"state": "Working"})
+    assert page.count("<td>Sunday</td>") - text(c.get(f"/attendance/{worker}")).count("<td>Sunday</td>") == 1
+
+
+def test_rejected_remark_keeps_the_choice_and_left_workers_keep_their_history(engine, make_client, clock):
+    worker = add_worker(engine, remark="Left", end_date="01/12/2026")
+    c = make_client()
+    r = c.post(f"/workers/{worker}/remark", data={"remark": "On Leave", "end_date": "01/12/2026"})
+    assert "<option selected>On Leave</option>" in text(r)
+    assert f'href="/attendance/{worker}"' in text(c.get(f"/workers/{worker}"))
+    assert c.get(f"/attendance/{worker}").status_code == 200
+
+
+def test_end_date_comes_from_the_calendar_and_today_marks_the_last_day(engine, make_client, clock):
+    worker = add_worker(engine, "Asha Devi")
+    c = make_client()
+    page = text(c.get(f"/workers/{worker}"))
+    assert 'type="date"' in page and 'data-today="2026-12-09"' in page and 'data-end="today"' in page
+    # what the Today button sends: today's date from the calendar field, with the remark Left
+    assert c.post(f"/workers/{worker}/remark", data={"remark": "Left", "end_date": "2026-12-09"}).status_code == 303
+    assert query(engine, db.FieldValue, worker_id=worker, field="end_date")[0].value == "09/12/2026"
+    page = text(c.get(f"/workers/{worker}"))
+    assert 'value="2026-12-09"' in page and "<option selected>Left</option>" in page
+    assert "Asha Devi" not in text(c.get("/attendance"))
+    # a later date from the calendar keeps the worker on the roster until that day
+    assert c.post(f"/workers/{worker}/remark", data={"remark": "Working", "end_date": "2026-12-20"}).status_code == 303
+    assert query(engine, db.FieldValue, worker_id=worker, field="end_date")[0].value == "20/12/2026"
+    assert "Asha Devi" in text(c.get("/attendance"))
+    # a calendar date up to today cannot be combined with Working
+    r = c.post(f"/workers/{worker}/remark", data={"remark": "Working", "end_date": "2026-12-09"})
+    assert r.status_code == 422 and 'value="2026-12-09"' in text(r)
+    assert c.post(f"/workers/{worker}/remark", data={"remark": "Left", "end_date": "2026-02-30"}).status_code == 422
