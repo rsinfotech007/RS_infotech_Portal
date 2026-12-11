@@ -1,0 +1,31 @@
+{
+  "designation": [
+    "Helper",
+    "Operator",
+    "VMC Operator",
+    "CNC Operator",
+    "Supervisor",
+    "Fitter",
+    "Welder"
+  ],
+  "department": [
+    "CNC",
+    "VMC Shop",
+    "Quality",
+    "Store",
+    "Packing",
+    "Maintenance"
+  ],
+  "education": [
+    "5th pass",
+    "6th pass",
+    "7th pass",
+    "8th pass",
+    "9th pass",
+    "10th pass",
+    "12th pass",
+    "ITI",
+    "Diploma",
+    "Graduate"
+  ]
+}
