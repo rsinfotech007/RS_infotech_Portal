@@ -1,0 +1,140 @@
+/* Every POST goes through fetch with the X-Requested-With header (the server refuses it otherwise). */
+(function () {
+  function all(sel) { return Array.prototype.slice.call(document.querySelectorAll(sel)); }
+
+  // Phone photos are several MB each: shrink them before sending (the server shrinks to 2000 px anyway).
+  async function shrink(file) {
+    if (!/^image\//.test(file.type) || file.size < 700000 || !window.createImageBitmap) return file;
+    try {
+      var bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+      var s = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+      var c = document.createElement("canvas");
+      c.width = Math.round(bmp.width * s);
+      c.height = Math.round(bmp.height * s);
+      var x = c.getContext("2d");
+      x.fillStyle = "#fff";
+      x.fillRect(0, 0, c.width, c.height);
+      x.drawImage(bmp, 0, 0, c.width, c.height);
+      var blob = await new Promise(function (done) { c.toBlob(done, "image/jpeg", 0.92); });
+      return blob ? new File([blob], file.name.replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" }) : file;
+    } catch (e) { return file; }
+  }
+
+  document.addEventListener("submit", async function (e) {
+    var form = e.target, button = e.submitter;
+    if (form.method !== "post") return;
+    e.preventDefault();
+    if (form.dataset.busy) return;                       // a double tap sends once
+    if (button && button.dataset.confirm && !window.confirm(button.dataset.confirm)) return;
+    var url = (button && button.getAttribute("formaction")) || form.getAttribute("action") || location.href;
+    var body = new FormData(form);
+    if (button && button.name) body.append(button.name, button.value);
+    form.dataset.busy = "1";
+    if (button) button.disabled = true;
+    var wait;
+    if (form.dataset.wait) {
+      wait = document.createElement("p");
+      wait.className = "notice ok";
+      wait.setAttribute("role", "status");
+      wait.textContent = form.dataset.wait;
+      form.appendChild(wait);
+    }
+    try {
+      var multipart = form.enctype === "multipart/form-data";
+      if (multipart) {
+        var inputs = Array.prototype.slice.call(form.querySelectorAll("input[type=file]"));
+        for (var i = 0; i < inputs.length; i++) {
+          if (!inputs[i].files.length || inputs[i].matches(":disabled")) continue;
+          body.delete(inputs[i].name);
+          for (var j = 0; j < inputs[i].files.length; j++) body.append(inputs[i].name, await shrink(inputs[i].files[j]));
+        }
+      }
+      var r = await fetch(url, { method: "POST", headers: { "X-Requested-With": "fetch" },
+                                 body: multipart ? body : new URLSearchParams(body) });
+      if (r.redirected) { location.assign(r.url); if (r.url === location.href) location.reload(); return; }
+      var page = await r.text();
+      document.open(); document.write(page); document.close();
+    } catch (err) {
+      window.alert("Could not reach the server. Check the connection and try again.");
+      delete form.dataset.busy;
+      if (button) button.disabled = false;
+      if (wait) wait.remove();
+    }
+  });
+
+  all("[data-autosubmit]").forEach(function (el) {
+    el.addEventListener("change", function () { el.form.requestSubmit(); });
+  });
+
+  // Upload: the documents open up once a company is chosen.
+  all("[data-unlocks]").forEach(function (select) {
+    var box = document.getElementById(select.dataset.unlocks);
+    function sync() { box.disabled = !select.value; }
+    select.addEventListener("change", sync);
+    sync();
+  });
+
+  // Company form: India has a list of states, other countries a text box.
+  all("[data-country]").forEach(function (country) {
+    country.addEventListener("change", function () {
+      var india = country.value === "India";
+      all("[data-state]").forEach(function (el) {
+        var on = (el.dataset.state === "india") === india;
+        el.hidden = el.disabled = !on;
+      });
+    });
+  });
+
+  all("[data-preview]").forEach(function (input) {
+    input.addEventListener("change", function () {
+      var img = document.getElementById(input.dataset.preview);
+      if (input.files.length) { img.src = URL.createObjectURL(input.files[0]); img.hidden = false; }
+    });
+  });
+
+  // Worker page: Today fills the last day, and any date up to today means the worker has left.
+  var endDate = document.getElementById("end_date"), remarkBox = document.getElementById("remark");
+  if (endDate && remarkBox) {
+    var leftIfPast = function () { if (endDate.value && endDate.value <= endDate.dataset.today) remarkBox.value = "Left"; };
+    endDate.addEventListener("change", leftIfPast);
+    all("[data-end]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        endDate.value = b.dataset.end === "today" ? endDate.dataset.today : "";
+        leftIfPast();
+      });
+    });
+  }
+
+  // Review page: copy the permanent address, count required fields, relabel edited values.
+  var review = document.getElementById("review");
+  if (review) {
+    var same = document.getElementById("same_addr");
+    var perm = document.getElementById("f_permanent_address");
+    var temp = document.getElementById("f_temp_address");
+    var update = function (e) {
+      if (same && perm && temp) {
+        temp.readOnly = same.checked;
+        if (same.checked) temp.value = perm.value;
+      }
+      var need = all("#review [data-required]");
+      var done = need.filter(function (el) { return el.value.trim(); }).length;
+      document.getElementById("filled").value = need.length ? done / need.length : 1;
+      document.getElementById("filled-text").textContent = done + " of " + need.length + " required fields filled";
+      var box = e && e.target.closest(".field");
+      if (box && e.target.name && e.target.type !== "checkbox") {
+        var label = box.querySelector(".st"), value = e.target.value.trim();
+        if (!label.dataset.first) { label.dataset.first = label.className; label.dataset.html = label.innerHTML; }
+        if (value === box.dataset.auto.trim()) {
+          label.className = label.dataset.first;
+          label.innerHTML = label.dataset.html;
+        } else {
+          label.className = "st " + (value ? "st-manual" : "st-missing");
+          label.textContent = value ? "Typed by hand" : "Empty";
+        }
+      }
+    };
+    review.addEventListener("input", update);
+    review.addEventListener("change", update);
+    update();
+  }
+})();

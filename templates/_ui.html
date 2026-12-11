@@ -1,0 +1,21 @@
+{# Field status: a word AND a shape, never colour alone. #}
+{% set STATES = {"attention": "Needs your attention", "needs_confirmation": "Please check", "verified": "Confirmed",
+                 "manual": "Typed by hand", "missing": "Empty"} %}
+{% macro status(state) -%}
+<span class="st st-{{ state }}"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+{%- if state == "attention" %}<path d="M8 1 15.5 15H.5z" fill="currentColor"/><path d="M7.1 6h1.8v4.5H7.1zm0 5.5h1.8v1.8H7.1z" fill="#8a2832"/>
+{%- elif state == "needs_confirmation" %}<path d="M8 1l7 7-7 7-7-7z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M7 4.5h2v4.5H7zm0 5.5h2v2H7z" fill="currentColor"/>
+{%- elif state == "verified" %}<circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4.5 8l2.5 2.5L11.5 6" fill="none" stroke="currentColor" stroke-width="2"/>
+{%- elif state == "manual" %}<path d="M2 14l1-4 8-8 3 3-8 8z" fill="none" stroke="currentColor" stroke-width="2"/>
+{%- else %}<circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2"/>
+{%- endif %}</svg> <span class="st-text">{{ STATES[state] }}</span></span>
+{%- endmacro %}
+
+{% macro pager(page, pages) -%}
+{% if pages > 1 %}<nav class="pager" aria-label="Pages">
+{% set args = request.args.to_dict(flat=False) %}
+{% if page > 1 %}{% set _ = args.update({"page": page - 1}) %}<a class="btn" href="{{ url_for(request.endpoint, **args) }}">Previous</a>{% endif %}
+<span>Page {{ page }} of {{ pages }}</span>
+{% if page < pages %}{% set _ = args.update({"page": page + 1}) %}<a class="btn" href="{{ url_for(request.endpoint, **args) }}">Next</a>{% endif %}
+</nav>{% endif %}
+{%- endmacro %}

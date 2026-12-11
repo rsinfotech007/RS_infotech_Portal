@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}{{ w["values"].get("name") or "Worker #%d" % w.id }}{% endblock %}
+{% block body %}
+<p><a href="{{ url_for('attendance') }}">Back to today's table</a></p>
+<h1>{{ w["values"].get("name") or "Worker #%d" % w.id }}</h1>
+{% if w.company %}<p>Company: {{ w.company }}</p>{% endif %}
+<form class="card" method="get" action="{{ url_for('attendance_month', worker_id=w.id) }}">
+  <label for="month">Month</label>
+  <select id="month" name="month" data-autosubmit>
+    {% for value, text in months %}<option value="{{ value }}"{% if value == month %} selected{% endif %}>{{ text }}</option>{% endfor %}
+  </select>
+</form>
+<div class="tablewrap">
+<table>
+  <thead><tr><th>Date</th><th>Day</th><th>State</th><th>In</th><th>Out</th><th>Hours</th><th>Overtime</th></tr></thead>
+  <tbody>
+  {% for d in rows %}
+  <tr><td>{{ d.day.strftime("%d/%m/%Y") }}</td><td>{{ d.day.strftime("%a") }}</td><td>{{ "Sunday" if d.type == "Holiday" and d.day.weekday() == 6 else d.type }}</td>
+    <td>{{ d["in"].strftime("%H:%M") if d["in"] else "" }}</td><td>{{ d.out.strftime("%H:%M") if d.out else "" }}</td>
+    <td>{{ d.note }}</td><td>{{ d.over }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+<section id="pay"><h2 class="head">Salary and overtime</h2>
+<div class="card">
+  {% if message %}<p class="notice ok" role="status">{{ message }}</p>{% endif %}
+  {% if error %}<p class="notice bad" role="alert">{{ error }}</p>{% endif %}
+  <form method="post" action="{{ url_for('attendance_month', worker_id=w.id, month=month) }}">
+    <div class="grid">
+      <div><label for="salary">Monthly salary</label><input id="salary" name="salary" value="{{ salary_text }}" inputmode="decimal"></div>
+      <div><label for="days">Days to divide the salary by</label><input id="days" name="days" type="number" min="0" max="366" step="any" value="{{ '%g' % divide }}"></div>
+      <div><label for="hours">Usual hours per day</label><input id="hours" name="hours" type="number" min="0" max="24" step="any" value="{{ '%g' % hours_per_day }}"></div>
+      <div><label for="rate">Overtime pay rate (times the normal hourly pay)</label><input id="rate" name="rate" type="number" min="0" max="10" step="any" value="{{ '%g' % rate }}"></div>
+    </div>
+    <p class="hint">1 pays overtime at the normal hourly rate. Indian law often requires 2; ask the company.</p>
+    <p class="row"><button name="action" value="calc">Calculate</button> <button class="primary" name="action" value="save">Save salary and settings</button></p>
+  </form>
+  <dl class="metrics">
+    <div><dt>Pay per hour</dt><dd>{{ "-" if pay.hourly is none else "₹{:,.2f}".format(pay.hourly) }}</dd></div>
+    <div><dt>Hours worked</dt><dd>{{ show(pay.working_hours) }}</dd></div>
+    <div><dt>Overtime hours</dt><dd>{{ show(pay.overtime_hours) }}</dd></div>
+    <div><dt>Overtime pay</dt><dd>{{ "-" if pay.overtime_pay is none else "₹{:,.2f}".format(pay.overtime_pay) }}</dd></div>
+  </dl>
+  {% if pay.hourly is none %}<p class="notice">Enter a salary, the days to divide by and the usual hours per day to see the pay.</p>
+  {% else %}<p class="hint">Pay per hour = salary / (days x hours per day) = {{ "{:,.2f}".format(salary) }} / ({{ "%g" % divide }} x {{ "%g" % hours_per_day }}). Overtime pay = overtime hours x pay per hour x {{ "%g" % rate }}.</p>{% endif %}
+  <p class="hint">Overtime is the time above the usual hours on each Working day. Hours on a Holiday are shown but not counted.</p>
+</div></section>
+{% endblock %}

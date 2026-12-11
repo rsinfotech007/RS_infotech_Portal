@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}New worker{% endblock %}
+{% block body %}
+<h1>New worker</h1>
+<ol class="steps"><li aria-current="step">Choose the company</li><li>Add documents</li><li>Check and save</li></ol>
+{% if error %}<p class="notice bad" role="alert">{{ error }}</p>{% endif %}
+{% if waiting %}<p class="notice">A record is waiting to be checked. Reading new documents replaces it.
+  <a href="{{ url_for('review') }}">Continue checking it</a></p>{% endif %}
+
+{% if not companies %}
+<div class="card">
+  <h2>Add a company first</h2>
+  <p>Every worker belongs to a company you supply workers to. You have none yet.</p>
+  <p><a class="btn primary" href="{{ url_for('company_new') }}">Add your first company</a></p>
+</div>
+{% else %}
+<form method="post" action="{{ url_for('upload_read') }}" enctype="multipart/form-data" data-wait="Reading the documents. This can take a minute.">
+  <div class="card">
+    <h2>1. Choose the company</h2>
+    <label for="client_company_id">Company</label>
+    <select id="client_company_id" name="client_company_id" required data-unlocks="docs">
+      <option value="">Select company</option>
+      {% for c in companies %}<option value="{{ c.id }}"{% if c.id == chosen %} selected{% endif %}>{{ c.name }}</option>{% endfor %}
+    </select>
+  </div>
+  <fieldset id="docs" class="card">
+    <legend>2. Add the documents</legend>
+    <p>Add whatever the worker brought; every one is optional.</p>
+    <div class="grid">
+    {% for slot in slots %}
+      <div><label for="s_{{ slot }}">{{ slot_labels[slot] }}</label>
+        <input id="s_{{ slot }}" type="file" name="{{ slot }}" accept="image/jpeg,image/png,image/webp" multiple></div>
+    {% endfor %}
+    </div>
+    <p><button class="primary wide">Read documents</button></p>
+  </fieldset>
+</form>
+{% endif %}
+{% endblock %}

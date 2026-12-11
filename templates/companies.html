@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% from "_ui.html" import pager %}
+{% block title %}Companies{% endblock %}
+{% block width %}broad{% endblock %}
+{% block body %}
+<h1>Settings</h1>
+<nav class="sub" aria-label="Settings"><a href="{{ url_for('companies') }}" aria-current="page">Companies</a><a href="{{ url_for('settings') }}">Word lists</a></nav>
+{% if saved %}<p class="notice ok" role="status">Saved.</p>{% endif %}
+<p><a class="btn primary" href="{{ url_for('company_new') }}">Add company</a></p>
+<form class="card" method="get" action="{{ url_for('companies') }}">
+  <label for="q">Search companies</label><input id="q" type="search" name="q" value="{{ q }}">
+  <p class="row"><button>Search</button> {% if q %}<a class="btn" href="{{ url_for('companies') }}">Clear</a>{% endif %}</p>
+</form>
+{% if items %}
+<div class="tablewrap">
+<table class="cards dense">
+  <thead><tr><th>Company</th><th>GST number</th><th>Address</th><th>City</th><th>State</th><th>Country</th><th>Contact person</th><th>Contact phone</th><th>Email</th><th>Status</th><th>Actions</th></tr></thead>
+  <tbody>
+  {% for c in items %}
+  <tr>
+    <td data-label="Company"><strong>{{ c.name }}</strong></td>
+    <td data-label="GST number">{{ c.gst_number or "-" }}</td>
+    <td data-label="Address">{{ c.address_line1 }}{% if c.address_line2 %}, {{ c.address_line2 }}{% endif %}</td>
+    <td data-label="City">{{ c.city }}</td>
+    <td data-label="State">{{ c.state }}</td>
+    <td data-label="Country">{{ c.country }}</td>
+    <td data-label="Contact person">{{ c.contact_person }}</td>
+    <td data-label="Contact phone">{{ c.contact_phone }}</td>
+    <td data-label="Email">{{ c.email }}</td>
+    <td data-label="Status">{% if c.active %}Active{% else %}<span class="off">Deactivated</span>{% endif %}</td>
+    <td data-label="Actions">
+      <a class="btn" href="{{ url_for('company_edit', client_id=c.id) }}">Edit</a>
+      <form class="inline" method="post" action="{{ url_for('company_active', client_id=c.id) }}">
+        <input type="hidden" name="active" value="{{ 0 if c.active else 1 }}">
+        <button{% if c.active %} data-confirm="Deactivate {{ c.name }}? It leaves the company lists but stays on its workers."{% endif %}>{{ "Deactivate" if c.active else "Reactivate" }}</button>
+      </form>
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{{ pager(page, pages) }}
+{% else %}
+<p>{{ "No company matches that search." if q else "No companies yet. Add the first one." }}</p>
+{% endif %}
+{% endblock %}

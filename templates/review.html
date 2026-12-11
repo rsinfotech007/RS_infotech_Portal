@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% from "_ui.html" import status %}
+{% block title %}Check and save{% endblock %}
+
+{% macro field(key) %}
+{% set f = info[key] %}
+<div class="field" data-auto="{{ f.auto }}">
+  {% if key == "temp_address" %}<label class="check"><input type="checkbox" name="same_addr" value="1" id="same_addr"{% if same %} checked{% endif %}> Same as permanent address</label>{% endif %}
+  {% if f.crop %}<img class="ink" src="{{ url_for('review_file', name=f.crop) }}" alt="Handwritten line for {{ f.cfg.label }}">{% endif %}
+  <label for="f_{{ key }}">{{ f.cfg.label }}{% if f.required %} <span class="req">(required)</span>{% endif %}{% if f.cfg.type == "date" %} <span class="hint">DD/MM/YYYY</span>{% endif %}</label>
+  {% if key == "marital_status" %}
+  <select id="f_{{ key }}" name="{{ key }}"{% if f.required %} data-required{% endif %}>
+    <option value="">Select marital status</option>
+    {% for o in marital %}<option{% if o == f.value %} selected{% endif %}>{{ o }}</option>{% endfor %}
+  </select>
+  {% elif key == "remark" %}
+  <select id="f_{{ key }}" name="{{ key }}">
+    {% for o in remarks %}<option{% if o == f.value %} selected{% endif %}>{{ o }}</option>{% endfor %}
+  </select>
+  {% if left %}<p class="hint">The end date has been reached, so the remark is Left.</p>{% endif %}
+  {% else %}
+  <input id="f_{{ key }}" name="{{ key }}" value="{{ f.value }}" maxlength="500"{% if f.required %} data-required{% endif %}{% if key == "temp_address" and same %} readonly{% endif %}{% if f.cfg.type in ("phone", "number") %} inputmode="numeric"{% endif %}{% if f.error %} aria-invalid="true"{% endif %}>
+  {% endif %}
+  {% if f.error %}<p class="error">{{ f.error }}</p>{% endif %}
+  <p class="meta">{{ status(f.state) }}{% if f.source %} <span class="source">from {{ f.source }}</span>{% endif %}</p>
+  {% for n in f.notes %}<p class="hint">Check: {{ n }}</p>{% endfor %}
+  {% if f.picture %}<details><summary>View source</summary><img loading="lazy" src="{{ url_for('review_file', name=f.picture) }}" alt="Document the {{ f.cfg.label }} was read from"></details>{% endif %}
+  {% if key in learn %}<label class="check"><input type="checkbox" name="learn_{{ key }}" value="1"> Remember this {{ f.cfg.label|lower }} for next time</label>{% endif %}
+</div>
+{% endmacro %}
+
+{% block body %}
+<h1>Check and save</h1>
+<ol class="steps"><li>Choose the company</li><li>Add documents</li><li aria-current="step">Check and save</li></ol>
+{% if request.args.get("expired") %}<p class="notice bad" role="alert">The uploaded images expired after an hour. What you typed is kept. Check it and save again.</p>{% endif %}
+{% for e in errors %}<p class="notice bad" role="alert">{{ e }}</p>{% endfor %}
+{% for w in data.warnings %}<p class="notice">{{ w }}</p>{% endfor %}
+
+<form id="review" method="post" action="{{ url_for('review_save') }}" enctype="multipart/form-data" novalidate>
+  <input type="hidden" name="draft" value="{{ data.id }}">
+  <p><label for="filled"><span id="filled-text">Required fields</span></label><progress id="filled" max="1" value="0"></progress></p>
+  <details class="card"><summary>What do the labels mean?</summary>
+    <p>{{ status("attention") }} A required value is missing, or the value failed a check.</p>
+    <p>{{ status("needs_confirmation") }} Read automatically. Compare it with the document.</p>
+    <p>{{ status("verified") }} Valid checksum or format, and a second document agrees.</p>
+    <p>{{ status("manual") }} Typed by a person.</p>
+    <p>{{ status("missing") }} Nothing found.</p>
+  </details>
+
+  <div class="card">
+    <h2>Company</h2>
+    {% if companies %}
+    <label for="client_company_id">Company <span class="req">(required)</span></label>
+    <select id="client_company_id" name="client_company_id" data-required>
+      <option value="">Select company</option>
+      {% for c in companies %}<option value="{{ c.id }}"{% if c.id == chosen %} selected{% endif %}>{{ c.name }}</option>{% endfor %}
+    </select>
+    {% if company_error %}<p class="error">{{ company_error }}</p>{% endif %}
+    {% else %}<p>You have no companies yet. <a href="{{ url_for('company_new') }}">Add your first company</a></p>{% endif %}
+  </div>
+
+  {% if groups.fix %}<section><h2 class="head">Needs your attention ({{ groups.fix|length }})</h2><div class="card">{% for k in groups.fix %}{{ field(k) }}{% endfor %}</div></section>{% endif %}
+  {% if groups.check %}<section><h2 class="head">Check what was read ({{ groups.check|length }})</h2><div class="card">{% for k in groups.check %}{{ field(k) }}{% endfor %}</div></section>{% endif %}
+  {% if groups.rest %}<details class="card"{% if errors %} open{% endif %}><summary>Verified and optional fields ({{ groups.rest|length }})</summary>{% for k in groups.rest %}{{ field(k) }}{% endfor %}</details>{% endif %}
+
+  <section><h2 class="head">PF and ESIC numbers</h2><div class="card">
+    <p>Type these if the worker has them. They are not on any document.</p>
+    {% for k in manual_only %}{{ field(k) }}{% endfor %}
+  </div></section>
+
+  <section><h2 class="head">Photo</h2><div class="card">
+    {% if data.photo %}<img id="preview" class="photo" src="{{ url_for('review_file', name=data.photo.file) }}" alt="Worker photo"><p class="hint">{{ data.photo.label }}</p>
+    {% else %}<img id="preview" class="photo" alt="Worker photo" hidden><p class="hint">No usable face found yet.</p>{% endif %}
+    <label for="new_photo">Take a photo or choose one</label>
+    <input id="new_photo" type="file" name="new_photo" accept="image/jpeg,image/png,image/webp" data-preview="preview">
+  </div></section>
+
+  <section><h2 class="head">Save</h2><div class="card">
+    {% if age %}<p class="notice bad">{{ age }}</p>{% endif %}
+    {% if duplicate %}<p class="notice bad">This Aadhaar number is already saved as <a href="{{ url_for('worker', worker_id=duplicate.worker) }}">worker #{{ duplicate.worker }}</a>.</p>
+    <label class="check"><input type="checkbox" name="duplicate_ok" value="{{ duplicate.number }}"> Save a second record anyway</label>{% endif %}
+    <label class="check"><input type="checkbox" name="consent" value="1"> Worker has given permission to store their data for employment purposes</label>
+    <p><button class="primary wide">Save worker</button></p>
+    <p><button class="wide" formaction="{{ url_for('review_discard') }}" data-confirm="Discard this record? What you typed is lost.">Discard this record</button></p>
+  </div></section>
+</form>
+{% endblock %}

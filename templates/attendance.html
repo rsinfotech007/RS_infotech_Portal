@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% from "_ui.html" import pager %}
+{% block title %}Attendance{% endblock %}
+{% block body %}
+<h1>Attendance</h1>
+<p>Today is {{ today.strftime("%A, %d/%m/%Y") }}. The date is fixed. Tap a worker's name to see the whole month.</p>
+<form class="card" method="get" action="{{ url_for('attendance') }}">
+  <label for="client">Company</label>
+  <select id="client" name="client" data-autosubmit><option value="">All companies</option>
+    {% for c in companies %}<option value="{{ c.id }}"{% if c.id == client %} selected{% endif %}>{{ c.name }}</option>{% endfor %}</select>
+</form>
+{% if not rows %}
+<div class="card"><p>No working workers to show. Add a worker on the Upload tab, or check the company filter.</p></div>
+{% else %}
+<div class="tablewrap">
+<table class="cards">
+  <thead><tr><th>No.</th><th>Worker</th><th>Date</th><th>Day</th><th>State</th><th>In / Out</th><th>Hours</th></tr></thead>
+  <tbody>
+  {% for w in rows %}
+  <tr>
+    <td data-label="No.">{{ first + loop.index0 }}</td>
+    <td data-label="Worker"><a href="{{ url_for('attendance_month', worker_id=w.id) }}">{{ w.name }}</a>{% if not client and w.company %}<br><span class="hint">{{ w.company }}</span>{% endif %}</td>
+    <td data-label="Date">{{ today.strftime("%d/%m/%Y") }}</td>
+    <td data-label="Day">{{ today.strftime("%a") }}</td>
+    <td data-label="State">
+      <form method="post" action="{{ url_for('attendance_tap', worker_id=w.id, action='state') }}">
+        <input type="hidden" name="client" value="{{ client or '' }}"><input type="hidden" name="page" value="{{ page }}">
+        <select name="state" aria-label="State for {{ w.name }}" data-autosubmit>
+          {% for t in day_types %}<option{% if t == w.type %} selected{% endif %}>{{ t }}</option>{% endfor %}
+        </select>
+      </form>
+    </td>
+    <td data-label="In / Out">
+      {% macro tap(action, text, cls="") %}
+      <form method="post" action="{{ url_for('attendance_tap', worker_id=w.id, action=action) }}">
+        <input type="hidden" name="client" value="{{ client or '' }}"><input type="hidden" name="page" value="{{ page }}">
+        <button class="{{ cls }}">{{ text }}</button></form>
+      {% endmacro %}
+      {% if w.t_in and w.t_out %}{{ w.t_in.strftime("%H:%M") }} - {{ w.t_out.strftime("%H:%M") }}
+      {% elif w.t_in %}<span class="hint">In at {{ w.t_in.strftime("%H:%M") }}</span>{{ tap("out", "Out") }}
+      {% elif w.type == "Holiday" %}<span class="hint">Holiday. Set the state to Working to record hours.</span>
+      {% else %}{{ tap("in", "In", "primary") }}{% endif %}
+    </td>
+    <td data-label="Hours">
+      {% if w.hours %}{{ w.hours }}{% if w.type == "Holiday" %} <span class="hint">not counted</span>{% endif %}
+      {% else %}{{ "working" if w.t_in else "-" }}{% endif %}
+      {% if w.t_in %}<form method="post" action="{{ url_for('attendance_tap', worker_id=w.id, action='clear') }}">
+        <input type="hidden" name="client" value="{{ client or '' }}"><input type="hidden" name="page" value="{{ page }}">
+        <button class="link" data-confirm="Clear today's In and Out for {{ w.name }}?">Clear</button></form>{% endif %}
+    </td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{{ pager(page, pages) }}
+{% endif %}
+{% endblock %}

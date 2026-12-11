@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% from "_ui.html" import pager %}
+{% block title %}Workers{% endblock %}
+{% block body %}
+<h1>Workers</h1>
+{% if not total %}
+<div class="card"><p>No saved workers yet.</p><p><a class="btn primary" href="{{ url_for('upload') }}">Add the first worker</a></p></div>
+{% else %}
+<form class="card" method="get" action="{{ url_for('workers') }}">
+  <div class="grid">
+    <div><label for="q">Search (name, mobile, designation, company)</label><input id="q" type="search" name="q" value="{{ f.q }}"></div>
+    <div><label for="client">Company</label><select id="client" name="client"><option value="">All companies</option>
+      {% for c in companies %}<option value="{{ c.id }}"{% if c.id == f.client %} selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></div>
+  </div>
+  <fieldset class="inline"><legend>Remark</legend>
+    {% for r in remarks %}<label class="check"><input type="checkbox" name="remark" value="{{ r }}"{% if r in f.remark %} checked{% endif %}> {{ r }}</label>{% endfor %}
+  </fieldset>
+  <label class="check"><input type="checkbox" name="incomplete" value="1"{% if f.incomplete %} checked{% endif %}> Only incomplete records</label>
+  <label class="check"><input type="checkbox" name="unconfirmed" value="1"{% if f.unconfirmed %} checked{% endif %}> Only records with unconfirmed fields</label>
+  <label class="check"><input type="checkbox" name="reveal" value="1"{% if f.reveal %} checked{% endif %}> Show full Aadhaar numbers (also in the export)</label>
+  <p class="row"><button class="primary">Apply</button> <a class="btn" href="{{ url_for('workers') }}">Clear</a>
+    <a class="btn" href="{{ url_for('workers_csv', **request.args.to_dict(flat=False)) }}">Export CSV</a></p>
+</form>
+<p>{{ found }} of {{ total }} workers</p>
+<div class="tablewrap">
+<table class="cards">
+  <thead><tr><th>No.</th><th>Name</th><th>Company</th><th>Remark</th><th>Designation</th><th>Mobile</th><th>Aadhaar</th><th>Start</th><th>End</th><th>Record</th></tr></thead>
+  <tbody>
+  {% for r in records %}
+  <tr>
+    <td data-label="No.">{{ r.id }}</td>
+    <td data-label="Name"><a href="{{ url_for('worker', worker_id=r.id, reveal=f.reveal or None) }}">{{ r["values"].get("name") or "Worker #%d" % r.id }}</a></td>
+    <td data-label="Company">{{ r.company or "-" }}</td>
+    <td data-label="Remark">{{ r["values"]["remark"] }}</td>
+    <td data-label="Designation">{{ r["values"].get("designation") or "-" }}</td>
+    <td data-label="Mobile">{{ r["values"].get("mobile") or "-" }}</td>
+    <td data-label="Aadhaar">{% set a = r["values"].get("aadhaar_no", "") %}{{ (a if f.reveal else ("XXXX XXXX " ~ a[-4:] if a|length >= 4 else a)) or "-" }}</td>
+    <td data-label="Start">{{ r["values"].get("start_date") or "-" }}</td>
+    <td data-label="End">{{ r["values"].get("end_date") or "-" }}</td>
+    <td data-label="Record">{% if r.incomplete %}Incomplete{% elif r.unconfirmed %}{{ r.unconfirmed }} unconfirmed{% else %}Complete{% endif %}</td>
+  </tr>
+  {% else %}<tr><td colspan="10">No worker matches these filters.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{{ pager(page, pages) }}
+{% endif %}
+{% endblock %}

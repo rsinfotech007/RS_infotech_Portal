@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{% endblock %} - Worker Onboarding Digitizer</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='app.css') }}">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<nav class="tabs" aria-label="Sections">
+{% for endpoint, name in tabs %}<a href="{{ url_for(endpoint) }}"{% if tab == endpoint %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}
+</nav>
+<main id="main" class="{% block width %}{% endblock %}">
+<p class="back"><a href="{{ apps_url }}">Back to my apps</a></p>
+<noscript><p class="notice bad">Turn on JavaScript to save changes.</p></noscript>
+{% block body %}{% endblock %}
+</main>
+<footer>R&amp;S Info Tech</footer>
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>

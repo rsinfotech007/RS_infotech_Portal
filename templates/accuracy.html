@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Accuracy{% endblock %}
+{% block body %}
+<h1>Accuracy</h1>
+<p>How often the automatic value was accepted unchanged, from the correction log.</p>
+{% if overall is none %}
+<div class="card"><p>No saved workers yet, so there is nothing to measure. Save a record on the Review page.</p></div>
+{% else %}
+<dl class="metrics"><div><dt>Overall accepted unchanged</dt><dd>{{ overall }}%</dd></div></dl>
+{% for title, first, rows in [("Per field", "Field", per_field), ("Per source / engine", "Source", per_source)] %}
+<section><h2 class="head">{{ title }}</h2>
+<div class="tablewrap">
+<table>
+  <thead><tr><th>{{ first }}</th><th>Total</th><th>Accepted</th><th>Corrected</th><th>Accepted %</th></tr></thead>
+  <tbody>{% for r in rows %}<tr><td>{{ r.name }}</td><td>{{ r.total }}</td><td>{{ r.accepted }}</td><td>{{ r.corrected }}</td><td>{{ r.percent }}%</td></tr>{% endfor %}</tbody>
+</table>
+</div></section>
+{% endfor %}
+{% endif %}
+{% endblock %}

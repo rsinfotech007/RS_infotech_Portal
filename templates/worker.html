@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% from "_ui.html" import status %}
+{% block title %}{{ values.get("name") or "Worker #%d" % w.id }}{% endblock %}
+{% block body %}
+<p><a href="{{ url_for('workers') }}">Back to all workers</a></p>
+<div class="who">
+  {% if has_photo %}<img class="photo" src="{{ url_for('worker_photo', worker_id=w.id) }}" alt="Photo of the worker">{% endif %}
+  <div><h1>{{ values.get("name") or "Worker #%d" % w.id }}</h1>
+    <p>Worker #{{ w.id }}{% for x in [w.company, values.get("designation"), values.get("remark")] if x %} &middot; {{ x }}{% endfor %}</p></div>
+</div>
+{% if saved %}<p class="notice ok" role="status">Changes saved.</p>{% endif %}
+{% if error %}<p class="notice bad" role="alert">{{ error }}</p>{% endif %}
+<p class="row">
+  <a class="btn primary" href="{{ url_for('worker_pdf', worker_id=w.id, reveal=reveal or None) }}">Print (download PDF)</a>
+  <a class="btn" href="{{ url_for('attendance_month', worker_id=w.id) }}">Attendance and pay</a>
+  {% if reveal %}<a class="btn" href="{{ url_for('worker', worker_id=w.id) }}">Hide Aadhaar number</a>
+  {% else %}<a class="btn" href="{{ url_for('worker', worker_id=w.id, reveal=1) }}">Show full Aadhaar number</a>{% endif %}
+</p>
+<form class="card" method="post" action="{{ url_for('worker_remark', worker_id=w.id) }}">
+  <h2>Remark</h2>
+  {% if remark_error %}<p class="notice bad" role="alert">{{ remark_error }}</p>{% endif %}
+  <div class="grid">
+    <div><label for="remark">Remark</label>
+      <select id="remark" name="remark">{% for r in remarks %}<option{% if r == remark_form.get("remark") %} selected{% endif %}>{{ r }}</option>{% endfor %}</select></div>
+    <div><label for="end_date">End date (last day) <span class="hint">optional</span></label>
+      <div class="datefield">
+        <input id="end_date" name="end_date" type="date" data-today="{{ today_iso }}" value="{{ remark_form.get('end_date', '')|iso_date }}">
+        <button type="button" data-end="today">Today</button>
+        <button type="button" data-end="clear">Clear</button>
+      </div></div>
+  </div>
+  <p><button class="primary">Save remark</button></p>
+</form>
+<details class="card"{% if error %} open{% endif %}><summary>Edit salary, PF and ESIC numbers</summary>
+  <form method="post" action="{{ url_for('worker_edit', worker_id=w.id) }}">
+    <label for="current_salary">Current salary</label><input id="current_salary" name="current_salary" maxlength="500" value="{{ values.get('current_salary', '') }}">
+    <label for="pf_no">PF number</label><input id="pf_no" name="pf_no" maxlength="500" value="{{ values.get('pf_no', '') }}">
+    <label for="esic_no">ESIC number</label><input id="esic_no" name="esic_no" maxlength="500" value="{{ values.get('esic_no', '') }}">
+    <p><button class="primary wide">Save changes</button></p>
+  </form>
+</details>
+{% for title, _hindi, keys in sections %}
+<section><h2 class="head">{{ title }}</h2>
+  <dl class="card kv">
+    {% for k in keys %}
+    <div{% if k in wide %} class="wide"{% endif %}><dt>{{ labels[k] }}</dt>
+      <dd>{{ values.get(k) or "-" }}{% if values.get(k) and w.status.get(k) %} {{ status(w.status[k]) }}{% endif %}</dd></div>
+    {% endfor %}
+  </dl>
+</section>
+{% endfor %}
+{% endblock %}

@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block body %}
+<h1>{{ title }}</h1>
+<div class="card"><p>{{ text }}</p><p><a class="btn" href="{{ url_for('upload') }}">Go to Upload</a></p></div>
+{% endblock %}

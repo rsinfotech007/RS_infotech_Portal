@@ -1,0 +1,746 @@
+"""Worker Onboarding Digitizer: the WSGI app the RS Infotech portal mounts at /worker-digitizer/.
+
+The portal does login, sessions and access. This app reads the user from environ["portal.user"], uses the shared
+environ["portal.engine"], sets no cookie, and filters every query by that user's company_id (the PORTAL company).
+cv2, RapidOCR and the PDF library are imported only inside the requests that need them."""
+import calendar
+import csv
+import io
+import math
+import re
+import tempfile
+import threading
+from datetime import date
+from pathlib import Path
+
+from flask import Flask, Request, Response, abort, g, redirect, render_template, request, send_file, url_for
+from sqlalchemy import case, func
+from sqlalchemy.exc import IntegrityError
+
+from wd_core import attendance as A
+from wd_core import companies as C
+from wd_core import db, drafts, postprocess
+from wd_core import validators as V
+from wd_core.config import (EXTRA_WORDS, FIELD_BY_KEY, FIELDS, MANUAL_ONLY, MARITAL_OPTIONS, REMARKS, SLOTS,
+                            load_dictionaries)
+from wd_core.employment import effective_remark, end_reached
+
+PER_PAGE = 25
+MAX_FILES = 10
+MAX_VALUE = 500
+LEARN = ("designation", "department", "education")
+LABELS = {k: c["label"] for k, c in FIELD_BY_KEY.items()}
+SLOT_LABELS = {"form": "BIO-DATA form (handwritten)", "aadhaar": "Aadhaar (front and back)", "pan": "PAN card",
+               "bank": "Cheque or passbook", "photo": "Worker photo"}
+SOURCE_SLOT = {"aadhaar": "aadhaar", "aadhaar_back": "aadhaar", "pan": "pan", "cheque": "bank", "form": "form"}
+TABS = [("upload", "Upload"), ("review", "Review"), ("workers", "Workers"), ("attendance", "Attendance"),
+        ("accuracy", "Accuracy"), ("companies", "Settings")]
+BUSY = "Another document is being read right now. Please try again in a minute. Nothing was lost."
+
+ocr_lock = threading.Lock()   # one OCR job at a time: the host shares 3 CPUs and 3 GB between all sites
+
+
+class _Request(Request):
+    def _get_file_stream(self, total_content_length, content_type, filename=None, content_length=None):
+        root = app.config["TMP_DIR"]   # large uploads spill here, not into the system temp folder
+        root.mkdir(parents=True, exist_ok=True)
+        return tempfile.SpooledTemporaryFile(max_size=1024 * 1024, mode="w+b", dir=root)
+
+
+app = Flask(__name__)
+app.request_class = _Request
+app.config.update(MAX_CONTENT_LENGTH=20 * 1024 * 1024, MAX_FORM_MEMORY_SIZE=2 * 1024 * 1024,
+                  TMP_DIR=Path(__file__).resolve().parent / "tmp" / "worker_digitizer")
+application = app
+
+
+# ---------- every request ----------
+@app.before_request
+def gate():
+    user = request.environ.get("portal.user")
+    if user is None or request.environ.get("portal.db_prefix") != db.PREFIX:
+        abort(500)   # the portal's gateway always sets both
+    if user.get("company_id") is None:
+        abort(403)
+    if request.method not in ("GET", "HEAD", "OPTIONS") and not request.headers.get("X-Requested-With"):
+        abort(403)   # a cross-site form cannot add this header (second CSRF layer)
+    g.cid, g.uid = user["company_id"], user["id"]
+    if request.endpoint != "static":
+        g.db = db.session(request.environ["portal.engine"])
+
+
+@app.teardown_request
+def close(_exc):
+    if "db" in g:
+        g.db.close()
+
+
+@app.after_request
+def no_store(response):
+    if request.endpoint != "static":
+        response.headers["Cache-Control"] = "no-store"   # pages hold personal data
+    return response
+
+
+@app.context_processor
+def shared():
+    return {"tabs": TABS, "apps_url": request.script_root.rsplit("/", 1)[0] + "/apps", "labels": LABELS}
+
+
+MESSAGES = {403: ("No access", "You cannot do that from here. Reload the page and try again."),
+            404: ("Page not found", "We could not find that page or record."),
+            413: ("Files too large", "One upload can be at most 20 MB. Add fewer or smaller pictures."),
+            500: ("Something went wrong", "Please try again. If it keeps happening, contact RS Info Tech.")}
+
+
+def _error(e):
+    title, text = MESSAGES[e.code or 500]
+    return render_template("message.html", title=title, text=text, tab=""), e.code or 500
+
+
+for _code in MESSAGES:
+    app.register_error_handler(_code, _error)
+
+
+# ---------- helpers ----------
+def today():
+    return A.now_ist().date()
+
+
+def tmp_root():
+    return app.config["TMP_DIR"]
+
+
+def to_dmy(text):
+    """The calendar sends 2026-12-10; the app stores 10/12/2026. Anything else is returned unchanged."""
+    m = re.fullmatch(r"(\d{4})-(\d{2})-(\d{2})", text or "")
+    return f"{m[3]}/{m[2]}/{m[1]}" if m else text
+
+
+@app.template_filter("iso_date")
+def iso_date(text):
+    """10/12/2026 -> 2026-12-10 for the calendar field; empty when it is not a date."""
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", text or ""):
+        return text
+    ok, norm = V.parse_date(text or "")
+    return "-".join(reversed(norm.split("/"))) if ok else ""
+
+
+def paged(items):
+    pages = max(1, math.ceil(len(items) / PER_PAGE))
+    page = min(max(1, request.args.get("page", 1, type=int)), pages)
+    return items[(page - 1) * PER_PAGE:page * PER_PAGE], page, pages
+
+
+def to_int(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def companies_query():
+    return g.db.query(db.ClientCompany).filter_by(company_id=g.cid)
+
+
+def active_companies():
+    return companies_query().filter_by(active=True).order_by(db.ClientCompany.name_key).all()
+
+
+def find_company(company_id):
+    return companies_query().filter_by(id=company_id).first() if company_id else None
+
+
+def own_company(company_id):
+    return find_company(company_id) or abort(404)
+
+
+def own_worker(worker_id):
+    found = db.worker_records(g.db, g.cid, today(), worker_id)
+    return found[0] if found else abort(404)
+
+
+def own_words():
+    words = {}
+    for w in g.db.query(db.DictionaryWord).filter_by(company_id=g.cid).order_by(db.DictionaryWord.value):
+        words.setdefault(w.list_name, []).append(w.value)
+    EXTRA_WORDS.set(words)
+    return words
+
+
+# ---------- upload ----------
+def upload_page(error=None, chosen=None, status=200):
+    return render_template("upload.html", tab="upload", companies=active_companies(), slots=SLOTS,
+                           slot_labels=SLOT_LABELS, error=error, chosen=chosen,
+                           waiting=drafts.current(tmp_root(), g.cid, g.uid)[1] is not None), status
+
+
+@app.get("/")
+def upload():
+    return upload_page(chosen=request.args.get("company", type=int))
+
+
+@app.post("/upload")
+def upload_read():
+    drafts.sweep(tmp_root())
+    company = find_company(to_int(request.form.get("client_company_id")))
+    if company is None or not company.active:
+        return upload_page("Choose the company first.", status=422)
+    files = {s: [f for f in request.files.getlist(s) if f.filename] for s in SLOTS}
+    count = sum(len(v) for v in files.values())
+    if not count:
+        return upload_page("Add at least one document first. To type everything by hand, open Review and "
+                           "start a blank record.", company.id, 422)
+    if count > MAX_FILES:
+        return upload_page(f"Add at most {MAX_FILES} pictures at a time.", company.id, 422)
+    if not ocr_lock.acquire(blocking=False):
+        return upload_page(BUSY, company.id, 503)
+    try:
+        drafts.discard(tmp_root(), g.cid, g.uid)   # nothing from the previous worker may carry over
+        folder = drafts.new(tmp_root(), g.cid, g.uid)
+        paths, warnings = drafts.stage(folder, files)
+        own_words()
+        from wd_core import ocr, pipeline
+        try:
+            if not ocr.available():
+                warnings.append("Automatic reading is not working on the server. Type the values by hand.")
+            result = pipeline.process(paths)
+            drafts.store(folder, result, paths, warnings, {"client_company_id": company.id})
+        finally:
+            ocr.forget()
+    finally:
+        ocr_lock.release()
+    return redirect(url_for("review"), 303)
+
+
+# ---------- review ----------
+def current_values(data):
+    fields, edits = data["fields"], data["edits"]
+    values = {k: edits.get(k, fields[k]["value"] or ("Working" if k == "remark" else "")) for k, *_ in FIELDS}
+    if end_reached(values["end_date"]):
+        values["remark"] = "Left"   # End date reached: the remark is Left automatically
+    perm = values["permanent_address"].strip()
+    same = edits.get("_same_addr", bool(perm) and perm == (fields["temp_address"]["value"] or "").strip())
+    if same:
+        values["temp_address"] = perm
+    return values, same
+
+
+def state_of(key, field, value, required):
+    """What the label next to a field says."""
+    changed = value.strip() != (field["value"] or "").strip()
+    if not value.strip():
+        return "attention" if required else "missing"
+    if changed:
+        return "manual"
+    return "attention" if field["notes"] else field["status"]
+
+
+def source_picture(data, key):
+    field = data["fields"][key]
+    names = data["images"].get(SOURCE_SLOT.get(field["source"]), [])
+    if field["source"] == "form" or not names:
+        return None
+    doc = field["source_document"] or ""
+    index = int(doc.split("#")[1]) - 1 if "#" in doc else 0
+    return names[min(index, len(names) - 1)]
+
+
+def review_page(data, errors=None, field_errors=None, duplicate=None, status=200):
+    if data is None:
+        return render_template("review_empty.html", tab="review", saved=request.args.get("saved", type=int),
+                               expired=request.args.get("expired")), status
+    own_words()
+    fields = data["fields"]
+    values, same = current_values(data)
+    chosen = to_int(data["edits"].get("client_company_id"))
+    options = active_companies()
+    original = find_company(data.get("company", chosen))
+    if original and not original.active:
+        options.append(original)   # deactivated after the upload: keep it selectable for this one record
+    required = {k for k, *_ in FIELDS if FIELD_BY_KEY[k]["required"]} | {"company"}
+    order = [k for k, *_ in FIELDS if k not in MANUAL_ONLY + ["temp_address", "company"]]
+    order.insert(order.index("permanent_address") + 1, "temp_address")
+    groups = {"fix": [], "check": [], "rest": []}
+    for key in order:   # grouped by what was read, so a field never jumps while you edit it
+        f = fields[key]
+        name = "fix" if f["notes"] or (not f["value"] and key in required) else \
+            "check" if f["status"] == "needs_confirmation" else "rest"
+        groups[name].append(key)
+    info = {}
+    for key, *_ in FIELDS:
+        f = fields[key]
+        info[key] = {"cfg": FIELD_BY_KEY[key], "value": values[key], "auto": f["value"] or "",
+                     "required": key in required, "state": state_of(key, f, values[key], key in required),
+                     "notes": f["notes"], "source": f["source"] if values[key] == (f["value"] or "") else None,
+                     "crop": data["crops"].get(key) if f["source"] in (None, "form") else None,
+                     "picture": source_picture(data, key), "error": (field_errors or {}).get(key)}
+    return render_template(
+        "review.html", tab="review", data=data, info=info, groups=groups, manual_only=MANUAL_ONLY,
+        companies=options, chosen=chosen, same=same, errors=errors or [], company_error=(field_errors or {}).get("company"),
+        duplicate=duplicate or duplicate_of(values["aadhaar_no"]), learn=LEARN, remarks=REMARKS,
+        marital=MARITAL_OPTIONS, left=end_reached(values["end_date"]), age=postprocess.age_warning(values["dob"]),
+        saved=request.args.get("saved", type=int)), status
+
+
+def duplicate_of(aadhaar):
+    number = V.aadhaar(aadhaar)[1] if aadhaar else ""
+    if not number:
+        return None
+    found = g.db.query(db.FieldValue.worker_id).filter_by(company_id=g.cid, field="aadhaar_no", value=aadhaar).first()
+    return {"worker": found[0], "number": aadhaar} if found else None
+
+
+@app.get("/review")
+def review():
+    return review_page(drafts.current(tmp_root(), g.cid, g.uid)[1])
+
+
+@app.post("/review/blank")
+def review_blank():
+    drafts.discard(tmp_root(), g.cid, g.uid)
+    drafts.blank(drafts.new(tmp_root(), g.cid, g.uid))
+    return redirect(url_for("review"), 303)
+
+
+@app.post("/review/discard")
+def review_discard():
+    drafts.discard(tmp_root(), g.cid, g.uid)
+    return redirect(url_for("review"), 303)
+
+
+@app.get("/review/file/<name>")
+def review_file(name):
+    folder = drafts.current(tmp_root(), g.cid, g.uid)[0]
+    if folder is None or not re.fullmatch(r"[a-z0-9_]+\.(jpg|png)", name) or not (folder / name).is_file():
+        abort(404)
+    return send_file(folder / name)
+
+
+def keep_photo(folder, data):
+    """A new photo posted with the form replaces the draft's photo (face-cropped when a face is found)."""
+    upload_ = request.files.get("new_photo")
+    if not upload_ or not upload_.filename:
+        return None
+    try:
+        raw = drafts.jpeg(upload_.stream, 1200)
+    except ValueError:
+        return "That photo could not be read. Choose a JPG or PNG picture."
+    import cv2
+    import numpy as np
+    from wd_core.photo import crop_face
+    crop = crop_face(cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR), min_blur=0)[0]
+    (folder / "photo.jpg").write_bytes(raw if crop is None else cv2.imencode(".jpg", crop)[1].tobytes())
+    data["photo"] = {"file": "photo.jpg", "label": "uploaded photo"}
+    return None
+
+
+@app.post("/review/save")
+def review_save():
+    form = request.form
+    typed = {k: form.get(k, "").strip() for k, *_ in FIELDS if k != "company"}
+    typed["client_company_id"] = to_int(form.get("client_company_id"))
+    typed["_same_addr"] = bool(form.get("same_addr"))
+    folder, data = drafts.current(tmp_root(), g.cid, g.uid)
+    if data is None:   # swept after an hour: keep what was typed
+        folder = drafts.new(tmp_root(), g.cid, g.uid)
+        drafts.blank(folder, typed)
+        return redirect(url_for("review", expired=1), 303)
+    if form.get("draft") != data["id"]:
+        return render_template("message.html", tab="review", title="Not saved",
+                               text="A newer upload replaced this record, so nothing was saved. Open Review to "
+                                    "check the new one."), 409
+    if typed["_same_addr"]:
+        typed["temp_address"] = typed.get("permanent_address", "")
+    # the company chosen at upload, kept in the draft: it stays allowed even if it is deactivated meanwhile
+    data.setdefault("company", to_int(data["edits"].get("client_company_id")))
+    data["edits"] = typed
+    photo_error = keep_photo(folder, data)
+    drafts.write(folder, data)
+
+    fields = data["fields"]
+    final = {}
+    for key, *_ in FIELDS:
+        if key == "company":
+            continue
+        f, value = fields[key], typed.get(key, "")
+        if value != (f["value"] or "").strip():
+            final[key] = {"value": value, "source": "manual" if value else None,
+                          "status": "manual" if value else "missing", "confidence": 0.0}
+        else:
+            final[key] = {"value": value, "source": f["source"], "status": f["status"], "confidence": f["confidence"]}
+    if typed["_same_addr"]:
+        final["temp_address"] = dict(final["permanent_address"], source="same as permanent")
+
+    field_errors = {}
+    for key, v in final.items():
+        if len(v["value"]) > MAX_VALUE:
+            field_errors[key] = f"Use at most {MAX_VALUE} characters."
+        elif FIELD_BY_KEY[key]["required"] and not v["value"]:
+            field_errors[key] = f"{LABELS[key]} is required."
+    for key in ("start_date", "end_date"):   # stored as DD/MM/YYYY
+        if final[key]["value"]:
+            ok, norm = V.parse_date(final[key]["value"])
+            if ok:
+                final[key]["value"] = norm
+            else:
+                field_errors[key] = "Use DD/MM/YYYY."
+    if final["marital_status"]["value"] not in [""] + MARITAL_OPTIONS:
+        field_errors["marital_status"] = "Choose from the list."
+    final["remark"]["value"] = effective_remark(final["remark"]["value"], final["end_date"]["value"], today())
+    company = find_company(typed["client_company_id"])   # only this portal company's rows can be found
+    if company is None or (not company.active and company.id != data["company"]):
+        field_errors["company"] = "Choose a company."
+
+    errors = []
+    if photo_error:
+        errors.append(photo_error)
+    if field_errors:
+        errors.append("Not saved yet. Fix: " + ", ".join(LABELS[k] for k in field_errors) + ".")
+    if not form.get("consent"):
+        errors.append("Not saved yet. Tick the permission box.")
+    duplicate = duplicate_of(final["aadhaar_no"]["value"])
+    if duplicate and form.get("duplicate_ok") != duplicate["number"]:
+        errors.append(f"This Aadhaar number is already saved as worker #{duplicate['worker']}. "
+                      "Tick the box above Save if you want a second record.")
+    if errors:
+        return review_page(data, errors, field_errors, duplicate, 422)
+
+    worker = db.Worker(company_id=g.cid, client_company_id=company.id, consent=True)
+    g.db.add(worker)
+    g.db.flush()
+    if data["photo"] and (folder / data["photo"]["file"]).is_file():
+        small = drafts.jpeg(io.BytesIO((folder / data["photo"]["file"]).read_bytes()), 400, 85)
+        g.db.add(db.Document(company_id=g.cid, worker_id=worker.id, type="photo", data=small))
+    words = own_words()
+    for key, v in final.items():
+        g.db.add(db.FieldValue(company_id=g.cid, worker_id=worker.id, field=key, value=v["value"],
+                               source=v["source"], status=v["status"], confidence=v["confidence"]))
+        auto = fields[key]
+        if auto["value"]:   # corrections log: no personal values, only whether it changed
+            found = [c for c in data["candidates"] if c["field"] == key and c["source"] == auto["source"]]
+            engine = f"{auto['source']}/{found[0]['via']}" if found else auto["source"]
+            g.db.add(db.Correction(company_id=g.cid, field=key, source=engine, confidence=auto["confidence"],
+                                   was_changed=v["value"].strip() != auto["value"].strip()))
+        value = v["value"]
+        if key in LEARN and value and len(value) <= 80 and form.get(f"learn_{key}") \
+                and value.lower() not in [x.lower() for x in load_dictionaries()[key]] \
+                and value not in words.get(key, []):
+            g.db.add(db.DictionaryWord(company_id=g.cid, list_name=key, value=value))
+    worker_id = worker.id
+    g.db.commit()
+    drafts.discard(tmp_root(), g.cid, g.uid)
+    return redirect(url_for("review", saved=worker_id), 303)
+
+
+# ---------- workers ----------
+def filtered_workers():
+    """shortcut: filters in Python over one company's workers; move into SQL if a company passes a few thousand."""
+    records = db.worker_records(g.db, g.cid, today())
+    total = len(records)
+    for r in records:
+        r["incomplete"] = any(FIELD_BY_KEY[k]["required"] and not r["values"].get(k) for k, *_ in FIELDS)
+        r["unconfirmed"] = sum(1 for s in r["status"].values() if s == "needs_confirmation")
+    args = request.args
+    f = {"q": args.get("q", "").strip(), "remark": [x for x in args.getlist("remark") if x in REMARKS],
+         "client": args.get("client", type=int), "incomplete": args.get("incomplete"),
+         "unconfirmed": args.get("unconfirmed"), "reveal": args.get("reveal")}
+    if f["q"]:
+        q = f["q"].lower()
+        records = [r for r in records if q in " ".join(
+            [str(r["id"])] + [V.mask_aadhaar(v) if k == "aadhaar_no" else v for k, v in r["values"].items()]).lower()]
+    if f["remark"]:
+        records = [r for r in records if r["values"]["remark"] in f["remark"]]
+    if f["client"]:
+        records = [r for r in records if r["client_company_id"] == f["client"]]
+    if f["incomplete"]:
+        records = [r for r in records if r["incomplete"]]
+    if f["unconfirmed"]:
+        records = [r for r in records if r["unconfirmed"]]
+    return records, total, f
+
+
+@app.get("/workers")
+def workers():
+    records, total, f = filtered_workers()
+    shown, page, pages = paged(records)
+    return render_template("workers.html", tab="workers", records=shown, found=len(records), total=total, f=f,
+                           page=page, pages=pages, companies=active_companies(), remarks=REMARKS)
+
+
+def csv_cell(value):
+    value = value or ""
+    return "'" + value if value[:1] in ("=", "+", "-", "@", "\t", "\r") else value   # no spreadsheet formulas
+
+
+@app.get("/workers.csv")
+def workers_csv():
+    records, _total, f = filtered_workers()
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(["No."] + [LABELS[k] for k, *_ in FIELDS])
+    for r in records:
+        row = dict(r["values"])
+        if not f["reveal"]:
+            row["aadhaar_no"] = V.mask_aadhaar(row.get("aadhaar_no", ""))
+        writer.writerow([r["id"]] + [csv_cell(row.get(k)) for k, *_ in FIELDS])
+    return Response("﻿" + out.getvalue(), mimetype="text/csv",   # the BOM makes Excel read Hindi correctly
+                    headers={"Content-Disposition": "attachment; filename=workers.csv"})
+
+
+def photo_of(worker_id):
+    doc = g.db.query(db.Document).filter_by(company_id=g.cid, worker_id=worker_id, type="photo").first()
+    return doc.data if doc else None
+
+
+def worker_page(record, error=None, status=200, remark_error=None):
+    from wd_core.pdf import FULL_WIDTH, SECTIONS
+    reveal = request.args.get("reveal")
+    values = dict(record["values"])
+    if not reveal:
+        values["aadhaar_no"] = V.mask_aadhaar(values.get("aadhaar_no", ""))
+    return render_template("worker.html", tab="workers", w=record, values=values, reveal=reveal, error=error,
+                           sections=SECTIONS, wide=FULL_WIDTH, has_photo=photo_of(record["id"]) is not None,
+                           saved=request.args.get("saved"), remarks=REMARKS, remark_error=remark_error,
+                           remark_form=request.form if remark_error else values, today_iso=today().isoformat()), status
+
+
+@app.get("/workers/<int:worker_id>")
+def worker(worker_id):
+    return worker_page(own_worker(worker_id))
+
+
+@app.get("/workers/<int:worker_id>/photo")
+def worker_photo(worker_id):
+    own_worker(worker_id)
+    data = photo_of(worker_id) or abort(404)
+    return Response(data, mimetype="image/jpeg")
+
+
+@app.get("/workers/<int:worker_id>/pdf")
+def worker_pdf(worker_id):
+    record = own_worker(worker_id)
+    from wd_core.pdf import build_pdf
+    data = build_pdf({k: record["values"].get(k, "") for k, *_ in FIELDS}, LABELS, photo_of(worker_id), worker_id,
+                     mask=None if request.args.get("reveal") else V.mask_aadhaar)
+    return Response(data, mimetype="application/pdf",
+                    headers={"Content-Disposition": f"attachment; filename=worker_{worker_id}.pdf"})
+
+
+@app.post("/workers/<int:worker_id>/edit")
+def worker_edit(worker_id):
+    record = own_worker(worker_id)
+    new = {k: request.form.get(k, "").strip() for k in ("current_salary", "pf_no", "esic_no")}
+    if new["current_salary"] and A.parse_amount(new["current_salary"]) is None:
+        return worker_page(record, "Enter the salary as a number.", 422)
+    if any(len(v) > MAX_VALUE for v in new.values()):
+        return worker_page(record, f"Use at most {MAX_VALUE} characters.", 422)
+    A.save_field_values(g.db, g.cid, worker_id, new)
+    return redirect(url_for("worker", worker_id=worker_id, saved=1), 303)
+
+
+@app.post("/workers/<int:worker_id>/remark")
+def worker_remark(worker_id):
+    record = own_worker(worker_id)
+    remark = request.form.get("remark")
+    end = to_dmy(request.form.get("end_date", "").strip())
+    error = None
+    if remark not in REMARKS:
+        error = "Choose Working, On Leave or Left."
+    elif end:
+        ok, norm = V.parse_date(end)
+        if not ok or len(end) > 20:
+            error = "Choose a valid end date, or clear it."
+        else:
+            end = norm
+            if remark != "Left" and end_reached(end, today()):   # it would silently stay Left
+                error = (f"The end date {end} has passed, so this worker counts as Left. "
+                         "Clear the end date or enter a later one, then save.")
+    if error:
+        return worker_page(record, status=422, remark_error=error)
+    A.save_field_values(g.db, g.cid, worker_id, {"remark": remark, "end_date": end})
+    return redirect(url_for("worker", worker_id=worker_id, saved=1), 303)
+
+
+# ---------- client companies ----------
+@app.get("/companies")
+def companies():
+    q = request.args.get("q", "").strip()
+    items = companies_query().order_by(db.ClientCompany.name_key).all()
+    if q:
+        items = [c for c in items if q.lower() in " ".join(getattr(c, k) or "" for k, *_ in C.FIELDS).lower()]
+    shown, page, pages = paged(items)
+    return render_template("companies.html", tab="companies", items=shown, found=len(items), q=q, page=page,
+                           pages=pages, saved=request.args.get("saved"))
+
+
+def company_form(company, values, errors, status=200):
+    return render_template("company_form.html", tab="companies", company=company, v=values, errors=errors,
+                           fields=C.FIELDS, countries=C.COUNTRIES, states=C.STATES,
+                           territories=C.UNION_TERRITORIES), status
+
+
+def save_company(company):
+    values, errors = C.validate(request.form)
+    key = values["name"].casefold()
+    clash = companies_query().filter(db.ClientCompany.name_key == key)
+    if company is not None:
+        clash = clash.filter(db.ClientCompany.id != company.id)
+    taken = "You already have a company with this name."
+    if "name" not in errors and clash.first():
+        errors["name"] = taken
+    if errors:
+        return company_form(company, values, errors, 422)
+    row = company
+    if row is None:
+        row = db.ClientCompany(company_id=g.cid)
+        g.db.add(row)
+    for k, v in values.items():
+        setattr(row, k, v)
+    row.name_key = key
+    try:
+        g.db.commit()
+    except IntegrityError:   # saved a moment ago in another tab, or the database sees the two names as equal
+        g.db.rollback()
+        return company_form(company, values, {"name": taken}, 422)
+    return redirect(url_for("companies", saved=1), 303)
+
+
+@app.route("/companies/new", methods=["GET", "POST"])
+def company_new():
+    if request.method == "POST":
+        return save_company(None)
+    return company_form(None, {"country": "India"}, {})
+
+
+@app.route("/companies/<int:client_id>/edit", methods=["GET", "POST"])
+def company_edit(client_id):
+    company = own_company(client_id)
+    if request.method == "POST":
+        return save_company(company)
+    return company_form(company, {k: getattr(company, k) for k, *_ in C.FIELDS}, {})
+
+
+@app.post("/companies/<int:client_id>/active")
+def company_active(client_id):
+    company = own_company(client_id)   # there is no delete: old workers keep their company
+    company.active = request.form.get("active") == "1"
+    g.db.commit()
+    return redirect(url_for("companies", saved=1), 303)
+
+
+@app.get("/settings")
+def settings():
+    own = own_words()
+    return render_template("settings.html", tab="companies", words=load_dictionaries(), own=own)
+
+
+# ---------- attendance ----------
+@app.get("/attendance")
+def attendance():
+    day = today()
+    client = request.args.get("client", type=int)
+    shown, page, pages = paged(A.roster(g.db, g.cid, client, day))
+    rows = []
+    for w in shown:
+        r = A.get_day(g.db, g.cid, w["id"], day)
+        t_in, t_out = (r.in_time, r.out_time) if r else (None, None)
+        hours = A.hours_between(t_in, t_out)
+        rows.append(dict(w, type=A.day_type_of(r, day), t_in=t_in, t_out=t_out,
+                         hours=None if hours is None else A.show_hours(hours)))
+    return render_template("attendance.html", tab="attendance", rows=rows, today=day, client=client, page=page,
+                           pages=pages, companies=active_companies(), day_types=A.DAY_TYPES,
+                           first=(page - 1) * PER_PAGE + 1)
+
+
+@app.post("/attendance/<int:worker_id>/<any(in, out, clear, state):action>")
+def attendance_tap(worker_id, action):
+    own_worker(worker_id)
+    now = A.now_ist()
+    if action == "in":
+        A.mark_in(g.db, g.cid, worker_id, now)
+    elif action == "out":
+        A.mark_out(g.db, g.cid, worker_id, now)
+    elif action == "clear":
+        A.clear_taps(g.db, g.cid, worker_id, now.date())
+    else:
+        A.set_day_type(g.db, g.cid, worker_id, now.date(), request.form.get("state"))
+    return redirect(url_for("attendance", client=to_int(request.form.get("client")),
+                            page=to_int(request.form.get("page"))), 303)
+
+
+def months_back(day, n=12):
+    out = [(day.year, day.month)]
+    while len(out) < n:
+        y, m = out[-1]
+        out.append((y, m - 1) if m > 1 else (y - 1, 12))
+    return out
+
+
+def number(text, default, highest):
+    try:
+        value = float(text)
+    except (TypeError, ValueError):
+        return default
+    return value if 0 <= value <= highest else default
+
+
+@app.route("/attendance/<int:worker_id>", methods=["GET", "POST"])
+def attendance_month(worker_id):
+    record = own_worker(worker_id)
+    day = today()
+    months = months_back(day)
+    wanted = request.values.get("month", "")
+    year, month = next((m for m in months if f"{m[0]}-{m[1]:02d}" == wanted), months[0])
+    days = A.month_days(g.db, g.cid, worker_id, year, month)
+    working = sum(1 for d in days if d["type"] == "Working")
+    saved_hours, saved_rate = A.get_pay_setting(g.db, g.cid, worker_id)
+    salary_text = request.form.get("salary", record["values"].get("current_salary", "")).strip()[:MAX_VALUE]
+    divide = number(request.form.get("days"), float(working), 366)
+    hours_per_day = number(request.form.get("hours"), saved_hours, 24)
+    rate = number(request.form.get("rate"), saved_rate, 10)
+    salary = A.parse_amount(salary_text)
+    message = error = None
+    if request.method == "POST" and request.form.get("action") == "save":
+        if salary_text and salary is None:
+            error = "Enter the salary as a number."
+        else:
+            A.save_field_values(g.db, g.cid, worker_id, {"current_salary": salary_text})
+            A.save_pay_setting(g.db, g.cid, worker_id, hours_per_day, rate)
+            message = "Saved. The salary is now this worker's current salary everywhere."
+    pay = A.pay_summary([(d["type"], d["hours"]) for d in days], salary, divide, hours_per_day, rate)
+    rows = []
+    for d in days:
+        h, over = d["hours"], ""
+        if d["type"] == "Working" and h:
+            over = A.show_hours(max(0.0, h - hours_per_day))
+        elif h:
+            over = "not counted"
+        if h is None and d["in"] and not d["out"]:
+            note = "Out not recorded" if d["day"] < day else "In progress"
+        else:
+            note = A.show_hours(h) if h is not None else ""
+        rows.append(dict(d, note=note, over=over))
+    return render_template(
+        "month.html", tab="attendance", w=record, rows=rows, pay=pay, salary_text=salary_text, salary=salary,
+        divide=divide, hours_per_day=hours_per_day, rate=rate, month=f"{year}-{month:02d}", show=A.show_hours,
+        months=[(f"{y}-{m:02d}", f"{calendar.month_name[m]} {y}") for y, m in months], message=message,
+        error=error), 422 if error else 200
+
+
+# ---------- accuracy ----------
+@app.get("/accuracy")
+def accuracy():
+    changed = func.sum(case((db.Correction.was_changed.is_(True), 1), else_=0))
+
+    def table(column):
+        rows = g.db.query(column, func.count(), changed).filter(db.Correction.company_id == g.cid) \
+            .group_by(column).order_by(column).all()
+        return [{"name": LABELS.get(n, n), "total": t, "corrected": int(c), "accepted": t - int(c),
+                 "percent": round(100 * (t - int(c)) / t)} for n, t, c in rows]
+
+    per_field = table(db.Correction.field)
+    total = sum(r["total"] for r in per_field)
+    return render_template("accuracy.html", tab="accuracy", per_field=per_field,
+                           per_source=table(db.Correction.source),
+                           overall=round(100 * sum(r["accepted"] for r in per_field) / total) if total else None)
