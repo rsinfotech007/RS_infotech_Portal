@@ -1,11 +1,25 @@
 {% extends "base.html" %}{% block title %}Users{% endblock %}
-{% block body %}<h1>People with accounts</h1><p><a class="btn" href="{{ url_for('admin.user_new', company=cid) }}">Add a person</a></p>
-<div class="card"><table class="stack"><thead><tr><th>Username</th><th>Company</th><th>Apps</th><th>Last login</th><th>Status</th><th></th></tr></thead><tbody>
-{% for u in pg['items'] %}<tr><td data-l="Username"><b>{{ u.username }}</b>{% if u.role == 'admin' %} <span class="tag">administrator</span>{% endif %}</td>
-<td data-l="Company">{{ u.company.name if u.company else '—' }}</td>
+{% block body %}<h1>People with accounts</h1>
+<p><a class="btn" href="{{ url_for('admin.user_new', company=f.company) }}">Add a person</a><a class="btn alt" href="{{ url_for('admin.users_export') }}{{ '?' ~ qs if qs }}">Download as Excel</a></p>
+<div class="card"><h2>Find people</h2>
+<form method="get">
+<div class="filters">
+<div><label for="fq">Name or email</label><input id="fq" name="q" type="text" value="{{ f.q }}"></div>
+<div><label for="fc">Company</label><select id="fc" name="company"><option value="">All companies</option>{% for c in companies %}<option value="{{ c.id }}" {{ 'selected' if c.id == f.company }}>{{ c.name }}</option>{% endfor %}</select></div>
+<div><label for="fa">Can open app</label><select id="fa" name="app"><option value="">Any app</option>{% for a in all_apps %}<option value="{{ a.id }}" {{ 'selected' if a.id == f.app }}>{{ a.name }}</option>{% endfor %}</select></div>
+<div><label for="fr">Account type</label><select id="fr" name="role"><option value="">All</option><option value="user" {{ 'selected' if f.role == 'user' }}>Client users</option><option value="admin" {{ 'selected' if f.role == 'admin' }}>Administrators</option></select></div>
+<div><label for="fs">Status</label><select id="fs" name="status"><option value="">All</option><option value="working" {{ 'selected' if f.status == 'working' }}>Working</option><option value="must_change" {{ 'selected' if f.status == 'must_change' }}>Must choose a password</option><option value="off" {{ 'selected' if f.status == 'off' }}>Switched off</option></select></div>
+<div><label for="ff">Added from</label><input id="ff" name="from" type="date" value="{{ f['from'] }}"></div>
+<div><label for="ft">Added to</label><input id="ft" name="to" type="date" value="{{ f.to }}"></div>
+</div>
+<button>Show</button><a class="btn alt" href="{{ url_for('admin.users') }}">Clear filters</a></form></div>
+<div class="card"><h2>{{ pg.total }} {{ 'person' if pg.total == 1 else 'people' }}</h2><table class="stack sheet"><thead><tr><th class="num">S.No</th><th>Username</th><th>Email</th><th>Company</th><th>Apps</th><th>Status</th><th>Last login</th><th>Date added</th><th></th></tr></thead><tbody>
+{% for u in pg['items'] %}<tr><td class="num" data-l="S.No">{{ (pg.page - 1) * 25 + loop.index }}</td><td data-l="Username"><b>{{ u.username }}</b>{% if u.role == 'admin' %} <span class="tag">administrator</span>{% endif %}</td>
+<td data-l="Email">{{ u.email or '—' }}</td><td data-l="Company">{{ u.company.name if u.company else '—' }}</td>
 <td data-l="Apps">{% if u.role == 'admin' %}<span class="muted">—</span>{% else %}{% for a in u.apps %}<span class="tag">{{ a.name }}</span> {% else %}<span class="muted">none</span>{% endfor %}{% endif %}</td>
-<td data-l="Last login">{{ u.last_login_at.strftime('%d %b %Y %H:%M') if u.last_login_at else 'Never' }}</td>
 <td data-l="Status">{% if u.disabled %}<span class="tag off">Switched off</span>{% elif u.must_change_password %}<span class="tag">Must choose a password</span>{% else %}<span class="tag on">Working</span>{% endif %}</td>
-<td><a class="btn alt" href="{{ url_for('admin.user_view', uid=u.id) }}">Manage</a></td></tr>
-{% else %}<tr><td colspan="6">No people yet.</td></tr>{% endfor %}</tbody></table>
-{% set extra = ('company=%d&' % cid) if cid else '' %}{% include "_pager.html" %}</div>{% endblock %}
+<td class="nw" data-l="Last login">{{ u.last_login_at.strftime('%d %b %Y') if u.last_login_at else 'Never' }}</td>
+<td class="nw" data-l="Date added">{{ u.created_at.strftime('%d %b %Y') }}</td>
+<td class="nw"><a class="btn alt" href="{{ url_for('admin.user_view', uid=u.id) }}">Manage</a></td></tr>
+{% else %}<tr><td colspan="9">No people match. Try clearing the filters.</td></tr>{% endfor %}</tbody></table>
+{% set extra = (qs ~ '&') if qs else '' %}{% include "_pager.html" %}</div>{% endblock %}

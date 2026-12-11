@@ -1,4 +1,4 @@
 {% extends "base.html" %}{% block title %}Activity{% endblock %}
-{% block body %}<h1>Activity log</h1><div class="card"><table class="stack"><thead><tr><th>When (UTC)</th><th>Who</th><th>What</th><th>From</th></tr></thead><tbody>
+{% block body %}<h1>Activity log</h1><p><a class="btn alt" href="{{ url_for('admin.activity_export') }}">Download as Excel</a></p><div class="card"><table class="stack"><thead><tr><th>When (UTC)</th><th>Who</th><th>What</th><th>From</th></tr></thead><tbody>
 {% for r in pg['items'] %}<tr><td data-l="When">{{ r.at.strftime('%d %b %Y %H:%M') }}</td><td data-l="Who">{{ r.actor }}</td><td data-l="What">{{ r.action }}{% if r.detail %} — {{ r.detail }}{% endif %}</td><td data-l="From">{{ r.ip }}</td></tr>{% endfor %}</tbody></table>
-{% set extra = '' %}{% include "_pager.html" %}<p class="muted">Entries older than 180 days are removed automatically.</p></div>{% endblock %}
+{% set extra = '' %}{% include "_pager.html" %}<p class="muted">Entries older than 180 days are removed automatically. The Excel file holds up to 20,000 of the newest entries.</p></div>{% endblock %}

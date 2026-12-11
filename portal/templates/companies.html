@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% block title %}Companies{% endblock %}
-{% block body %}<h1>Client companies</h1><p><a class="btn" href="{{ url_for('admin.company_new') }}">Add a client company</a></p>
+{% block body %}<h1>Client companies</h1><p><a class="btn" href="{{ url_for('admin.company_new') }}">Add a client company</a><a class="btn alt" href="{{ url_for('admin.companies_export') }}">Download as Excel</a></p>
 <div class="card"><h2>Client list</h2><table class="stack sheet"><thead><tr><th class="num">S.No</th><th>Company name</th><th>GST number</th><th>Address</th><th>Apps</th><th class="num">People</th><th></th></tr></thead><tbody>
 {% for c in pg['items'] %}<tr><td class="num" data-l="S.No">{{ (pg.page - 1) * 25 + loop.index }}</td><td data-l="Company"><b>{{ c.name }}</b></td>
 <td data-l="GST number">{{ c.gst_number or '—' }}</td><td data-l="Address">{{ c.full_address or '—' }}</td>

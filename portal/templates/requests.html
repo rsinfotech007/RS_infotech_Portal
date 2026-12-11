@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% block title %}Password requests{% endblock %}
-{% block body %}<h1>Password requests</h1>
+{% block body %}<h1>Password requests</h1><p><a class="btn alt" href="{{ url_for('admin.requests_export') }}">Download as Excel</a></p>
 {% if dropped %}<div class="msg error">{{ dropped }} reset request{{ 's' if dropped != 1 }} could not be recorded; check with users directly.
 <form method="post" action="{{ url_for('admin.requests_acknowledge') }}" class="inline">{% include "_csrf.html" %}<button class="btn alt">I have checked</button></form></div>{% endif %}<div class="card"><table class="stack"><thead><tr><th>Person</th><th>Company</th><th>Asked (UTC)</th><th></th></tr></thead><tbody>
 {% for r in pg['items'] %}<tr><td data-l="Person"><b>{{ r.user.username }}</b></td><td data-l="Company">{{ r.user.company.name if r.user.company else '—' }}</td><td data-l="Asked">{{ r.created_at.strftime('%d %b %Y %H:%M') }}</td>

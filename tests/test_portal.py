@@ -671,3 +671,144 @@ def test_migration_0005_sql_for_mariadb(monkeypatch):
     command.upgrade(cfg, "0004:0005", sql=True)
     sql = cfg.output_buffer.getvalue()
     assert "CREATE TABLE user_apps" in sql and "pk_user_apps" in sql and "INSERT INTO user_apps" in sql and "AUTOINCREMENT" not in sql
+
+
+# ---- users list filters and Excel downloads --------------------------------------------
+def sheet(resp):
+    """Rows of the first sheet of an .xlsx response, read with the standard library only."""
+    import xml.etree.ElementTree as ET
+    import zipfile
+    assert resp.status_code == 200, resp.status_code
+    z = zipfile.ZipFile(io.BytesIO(resp.get_data()))
+    ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    out = []
+    for row in ET.fromstring(z.read("xl/worksheets/sheet1.xml")).iter(ns + "row"):
+        cells = []
+        for c in row:
+            t = c.find(f"{ns}is/{ns}t")
+            cells.append(t.text or "" if t is not None else c.find(ns + "v").text)
+        out.append(cells)
+    return out
+
+
+def users_fixture(env):
+    from datetime import datetime
+    co, hello, notes = two_app_company("Duo")
+    solo = make_company("Solo", with_hello=False)
+    solo.apps = [notes]; Session.commit()
+    ann = make_user("ann", company=co, email="ann@duo.example")                    # both apps
+    bob = make_user("bob", company=solo)                                             # notes only
+    cy = make_user("cy", company=co, apps="none")                                    # no apps
+    boss = make_user("boss", "admin")
+    ann.created_at, bob.created_at, cy.created_at = datetime(2026, 1, 10, 9), datetime(2026, 3, 5, 9), datetime(2026, 3, 20, 9)
+    boss.created_at = datetime(2026, 6, 1, 9)
+    bob.disabled = True
+    cy.must_change_password = True
+    Session.commit()
+    adm = env.client(); login(adm, "boss", admin=True)
+    return adm, co, solo, hello, notes
+
+
+def names(html):
+    return sorted(set(re.findall(r'<td class="num" data-l="S.No">\d+</td><td data-l="Username"><b>(\w+)</b>', html)))
+
+
+def test_users_filters(env):
+    adm, co, solo, hello, notes = users_fixture(env)
+    get = lambda q: names(adm.get("/admin/users?" + q).get_data(as_text=True))
+    assert get("") == ["ann", "bob", "boss", "cy"]
+    assert get(f"company={co.id}") == ["ann", "cy"]
+    assert get(f"app={notes.id}") == ["ann", "bob"] and get(f"app={hello.id}") == ["ann"]
+    assert get("role=admin") == ["boss"] and get("role=user") == ["ann", "bob", "cy"]
+    assert get("status=off") == ["bob"] and get("status=must_change") == ["cy"] and get("status=working") == ["ann", "boss"]
+    assert get("from=2026-03-01") == ["bob", "boss", "cy"] and get("to=2026-03-05") == ["ann", "bob"]  # 'to' includes the whole day
+    assert get("from=2026-03-01&to=2026-03-10") == ["bob"]
+    assert get("q=ann@duo") == ["ann"] and get("q=%25") == []  # a literal % matches nothing: it is not a wildcard
+    assert get(f"company={co.id}&app={notes.id}&status=working") == ["ann"]  # filters combine
+
+
+def test_users_filter_errors_are_shown_and_pager_keeps_filters(env):
+    adm, co, solo, hello, notes = users_fixture(env)
+    html = adm.get("/admin/users?from=31-12-2026").get_data(as_text=True)
+    assert "not a valid date" in html
+    for i in range(30):
+        Session.add(User(username=f"bulk{i:02d}", password_hash="x", email="", role="user", company_id=solo.id))
+    Session.commit()
+    html = adm.get(f"/admin/users?company={solo.id}").get_data(as_text=True)
+    assert f"company={solo.id}&amp;page=2" in html and "Page 1 of 2" in html and '<td class="num" data-l="S.No">1</td>' in html
+    assert f"/admin/users/export.xlsx?company={solo.id}" in html  # the Excel button carries the filters
+    p2 = adm.get(f"/admin/users?company={solo.id}&page=2").get_data(as_text=True)
+    assert '<td class="num" data-l="S.No">26</td>' in p2
+    assert " onclick=" not in html and " style=" not in html  # the CSP would block both
+
+
+def test_users_excel_matches_the_filters(env):
+    adm, co, solo, hello, notes = users_fixture(env)
+    r = adm.get(f"/admin/users/export.xlsx?company={co.id}")
+    assert r.mimetype == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    assert re.fullmatch(r'attachment; filename="users-\d{4}-\d\d-\d\d\.xlsx"', r.headers["Content-Disposition"])
+    rows = sheet(r)
+    assert rows[0] == ["S.No", "Username", "Email", "Account type", "Company", "Apps", "Status", "Last login", "Date added"]
+    assert [x[1] for x in rows[1:]] == ["ann", "cy"] and rows[1][0] == "1" and rows[2][0] == "2"
+    assert rows[1][2:] == ["ann@duo.example", "Client user", "Duo", "Hello (sample), Notes", "Working", "", "2026-01-10 09:00"]
+    assert rows[2][5] == "" and rows[2][6] == "Must choose a password"
+    everyone = sheet(adm.get("/admin/users/export.xlsx"))
+    assert len(everyone) == 5 and [x[3] for x in everyone[1:] if x[1] == "boss"] == ["Administrator"]
+    assert Session.scalar(select(AuditLog).where(AuditLog.action == "export_downloaded", AuditLog.detail == "Users: 2 rows"))
+    bad = adm.get("/admin/users/export.xlsx?to=nonsense")  # no file that silently ignored a filter
+    assert bad.status_code == 302 and "/admin/users" in bad.headers["Location"]
+
+
+def test_every_list_can_be_downloaded(env):
+    adm, co, solo, hello, notes = users_fixture(env)
+    co = Session.get(Company, co.id)  # fresh: the login request above closed the session
+    co.gst_number, co.address1, co.city, co.state, co.country = "27ABCDE1234F1Z5", "1 Main Rd", "Pune", "Maharashtra", "India"
+    Session.add(PasswordRequest(user_id=Session.scalar(select(User.id).where(User.username == "ann"))))
+    Session.commit()
+    comp = sheet(adm.get("/admin/companies/export.xlsx"))
+    assert comp[0][:4] == ["S.No", "Company name", "GST number", "Address"] and comp[0][-1] == "Date added"
+    duo = [r for r in comp if r[1] == "Duo"][0]
+    assert duo[2:7] == ["27ABCDE1234F1Z5", "1 Main Rd, Pune, Maharashtra, India", "Pune", "Maharashtra", "India"] and duo[7] == "Hello (sample), Notes" and duo[8] == "2"
+    apps = sheet(adm.get("/admin/apps/export.xlsx"))
+    assert apps[0][:3] == ["S.No", "App name", "Address"] and any(r[2] == "/hello/" and r[3] == "Yes" for r in apps[1:])
+    act = sheet(adm.get("/admin/activity/export.xlsx"))
+    assert act[0] == ["S.No", "When (UTC)", "Who", "Action", "Details", "From"] and len(act) > 1
+    req = sheet(adm.get("/admin/requests/export.xlsx"))
+    assert req[0] == ["S.No", "Person", "Company", "Asked (UTC)"] and req[1][1:3] == ["ann", "Duo"]
+    for name in ("Companies", "Apps", "Activity", "Password requests"):
+        assert Session.scalar(select(AuditLog).where(AuditLog.action == "export_downloaded", AuditLog.detail.like(f"{name}:%")))
+    for path in ("companies", "users", "apps", "activity", "requests"):  # buttons are on the pages
+        assert f"/admin/{path}/export.xlsx" in adm.get(f"/admin/{path}").get_data(as_text=True), path
+
+
+def test_downloads_are_for_admins_only(env):
+    co, hello, notes = two_app_company()
+    make_user("ann", company=co)
+    c = env.client(); login(c, "ann")
+    for path in ("companies", "users", "apps", "activity", "requests"):
+        r = c.get(f"/admin/{path}/export.xlsx")
+        assert r.status_code == 302 and r.headers["Location"].endswith("/admin/login") and b"xl/" not in r.get_data()
+        assert env.client().get(f"/admin/{path}/export.xlsx").status_code == 302
+
+
+def test_download_is_never_cut_silently_and_text_is_safe(env, monkeypatch):
+    from portal import admin
+    adm, co, solo, hello, notes = users_fixture(env)
+    monkeypatch.setattr(admin, "EXPORT_MAX", 2)
+    rows = sheet(adm.get("/admin/users/export.xlsx"))
+    assert len(rows) == 4 and rows[-1][0].startswith("Only the first 2 rows are included")
+    monkeypatch.setattr(admin, "EXPORT_MAX", 20000)
+    Session.add(Company(name='=cmd|"/c calc"!A1 & <b>', address1="+1 line\x01"))
+    Session.commit()
+    comp = sheet(adm.get("/admin/companies/export.xlsx"))
+    row = [r for r in comp if r[1].startswith("=cmd")][0]
+    assert row[1] == '=cmd|"/c calc"!A1 & <b>' and row[3] == "+1 line"  # kept as plain text; control character dropped
+
+
+def test_xlsx_writer_basics():
+    from portal import export
+    import zipfile
+    data = export.xlsx("A/B: [x]", ["n", "t"], [[1, "x"], [2.5, None], [3, True]] + [[i, "r"] for i in range(30)])
+    z = zipfile.ZipFile(io.BytesIO(data))
+    assert z.testzip() is None and "xl/styles.xml" in z.namelist() and "A B   x\"" in z.read("xl/workbook.xml").decode()
+    assert export._col(0) == "A" and export._col(25) == "Z" and export._col(26) == "AA" and export._col(701) == "ZZ" and export._col(702) == "AAA"

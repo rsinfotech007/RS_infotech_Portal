@@ -1,11 +1,13 @@
 """Admin screens. Every action is a POST with CSRF, audited, and answered with a plain message."""
 import re
+from datetime import date, datetime, timedelta
+from urllib.parse import urlencode
 
-from flask import Blueprint, abort, current_app, flash, g, redirect, render_template, request, url_for
+from flask import Blueprint, Response, abort, current_app, flash, g, redirect, render_template, request, url_for
 from sqlalchemy import func, select
 from sqlalchemy.orm import joinedload, selectinload
 
-from . import diagnostics, geo, installer, security, services
+from . import diagnostics, export, geo, installer, security, services
 from .db import Session, utcnow
 from .models import App, AppRelease, AuditLog, Company, PasswordRequest, User
 
@@ -43,6 +45,29 @@ def bad(msg):
     flash(msg, "error")
 
 
+EXPORT_MAX = 20000  # rows per Excel file: keeps memory small on shared hosting
+
+
+def when(dt):
+    return dt.strftime("%Y-%m-%d %H:%M") if dt else ""
+
+
+def qs():
+    """The current filters as a query string (without the page number), for pager and Excel links."""
+    return urlencode({k: v for k, v in request.args.items() if k != "page" and v})
+
+
+def download(name, headers, stmt, make_row):
+    """Excel file of everything the list holds (up to EXPORT_MAX rows); the download is written to the Activity log."""
+    items = Session.scalars(stmt.limit(EXPORT_MAX + 1)).all()
+    rows = [make_row(i, x) for i, x in enumerate(items[:EXPORT_MAX], start=1)]
+    if len(items) > EXPORT_MAX:  # never cut silently: say so inside the file
+        rows.append([f"Only the first {EXPORT_MAX:,} rows are included; narrow the list with filters for the rest."])
+    services.audit("export_downloaded", f"{name}: {len(rows)} rows")
+    return Response(export.xlsx(name, headers, rows), mimetype=export.MIME,
+                    headers={"Content-Disposition": f'attachment; filename="{name.lower().replace(" ", "-")}-{utcnow():%Y-%m-%d}.xlsx"'})
+
+
 def slip(user, password, heading):
     return render_template("secret.html", u=user, password=password, heading=heading,
                            login_url=current_app.config["PORTAL_URL"] + ("/admin/login" if user.role == "admin" else "/login"))
@@ -64,6 +89,15 @@ def companies():
     pg = services.paginate(stmt, page())
     counts = dict(Session.execute(select(User.company_id, func.count()).group_by(User.company_id)).all())
     return render_template("companies.html", pg=pg, counts=counts)
+
+
+@bp.route("/companies/export.xlsx")
+def companies_export():
+    counts = dict(Session.execute(select(User.company_id, func.count()).group_by(User.company_id)).all())
+    return download("Companies", ["S.No", "Company name", "GST number", "Address", "City", "State", "Country", "Apps", "People", "Date added"],
+                    select(Company).order_by(Company.name).options(selectinload(Company.apps)),
+                    lambda i, c: [i, c.name, c.gst_number, c.full_address, c.city, c.state, c.country,
+                                  ", ".join(a.name for a in c.apps), counts.get(c.id, 0), when(c.created_at)])
 
 
 def _grant(u, ids):
@@ -163,13 +197,67 @@ def abort404():
 
 
 # ---- users -----------------------------------------------------------------
+def _day(text, label, problems):
+    try:
+        return date.fromisoformat(text) if text else None
+    except ValueError:
+        problems.append(f"The “{label}” date is not a valid date, so it was not used.")
+
+
+def _user_list():
+    """The Users list with its filters -> (select statement, filter values, problems)."""
+    q = request.args
+    f = {k: q.get(k, "").strip() for k in ("q", "role", "status", "from", "to")}
+    f["company"], f["app"] = q.get("company", type=int), q.get("app", type=int)
+    problems = []
+    stmt = select(User).order_by(User.username).options(selectinload(User.apps), joinedload(User.company))
+    if f["q"]:
+        stmt = stmt.where(User.username.contains(f["q"], autoescape=True) | User.email.contains(f["q"], autoescape=True))
+    if f["company"]:
+        stmt = stmt.where(User.company_id == f["company"])
+    if f["app"]:
+        stmt = stmt.where(User.apps.any(App.id == f["app"]))
+    if f["role"] in ("admin", "user"):
+        stmt = stmt.where(User.role == f["role"])
+    if f["status"] == "off":
+        stmt = stmt.where(User.disabled.is_(True))
+    elif f["status"] == "must_change":
+        stmt = stmt.where(User.disabled.is_(False), User.must_change_password.is_(True))
+    elif f["status"] == "working":
+        stmt = stmt.where(User.disabled.is_(False), User.must_change_password.is_(False))
+    start, end = _day(f["from"], "Added from", problems), _day(f["to"], "Added to", problems)
+    if start:
+        stmt = stmt.where(User.created_at >= datetime.combine(start, datetime.min.time()))
+    if end:
+        stmt = stmt.where(User.created_at < datetime.combine(end + timedelta(days=1), datetime.min.time()))
+    return stmt, f, problems
+
+
+def user_status(u):
+    return "Switched off" if u.disabled else ("Must choose a password" if u.must_change_password else "Working")
+
+
 @bp.route("/users")
 def users():
-    stmt = select(User).order_by(User.username).options(selectinload(User.apps))
-    cid = request.args.get("company", type=int)
-    if cid:
-        stmt = stmt.where(User.company_id == cid)
-    return render_template("users.html", pg=services.paginate(stmt, page()), cid=cid)
+    stmt, f, problems = _user_list()
+    for p in problems:
+        bad(p)
+    return render_template("users.html", pg=services.paginate(stmt, page()), f=f, qs=qs(),
+                           companies=Session.scalars(select(Company).order_by(Company.name)).all(),
+                           all_apps=Session.scalars(select(App).order_by(App.name)).all())
+
+
+@bp.route("/users/export.xlsx")
+def users_export():
+    stmt, f, problems = _user_list()
+    if problems:  # do not hand out a file that silently ignored a filter
+        for p in problems:
+            bad(p)
+        return redirect(url_for("admin.users", **request.args))
+    return download("Users", ["S.No", "Username", "Email", "Account type", "Company", "Apps", "Status", "Last login", "Date added"], stmt,
+                    lambda i, u: [i, u.username, u.email, "Administrator" if u.role == "admin" else "Client user",
+                                  u.company.name if u.company else "", ", ".join(a.name for a in u.apps) if u.role == "user" else "",
+                                  user_status(u), when(u.last_login_at), when(u.created_at)])
 
 
 @bp.route("/users/new", methods=["GET", "POST"])
@@ -298,6 +386,14 @@ def requests_list():
     return render_template("requests.html", pg=services.paginate(stmt, page()), dropped=dropped())
 
 
+@bp.route("/requests/export.xlsx")
+def requests_export():
+    stmt = (select(PasswordRequest).where(PasswordRequest.done_at.is_(None)).order_by(PasswordRequest.id)
+            .options(joinedload(PasswordRequest.user).joinedload(User.company)))
+    return download("Password requests", ["S.No", "Person", "Company", "Asked (UTC)"], stmt,
+                    lambda i, r: [i, r.user.username, r.user.company.name if r.user.company else "", when(r.created_at)])
+
+
 @bp.post("/requests/acknowledge")
 def requests_acknowledge():
     services.set_setting("dropped_requests", "0")
@@ -330,6 +426,13 @@ def apps():
     can_back = {a.id: Session.scalar(select(func.count()).where(AppRelease.app_id == a.id)) > 1 for a in pg["items"]}
     return render_template("apps_admin.html", pg=pg, lines=lines, can_back=can_back, portal_url=current_app.config["PORTAL_URL"],
                            hook_ready=bool(services.get_setting("webhook_secret_enc")))
+
+
+@bp.route("/apps/export.xlsx")
+def apps_export():
+    return download("Apps", ["S.No", "App name", "Address", "Switched on", "Status", "From GitHub", "Branch", "Date added"],
+                    select(App).order_by(App.name),
+                    lambda i, a: [i, a.name, f"/{a.slug}/", a.enabled, installer.status_line(a)[0], a.repo_url, a.branch if a.repo_url else "", when(a.created_at)])
 
 
 @bp.route("/apps/new", methods=["GET", "POST"])
@@ -385,6 +488,12 @@ def app_toggle(aid):
 @bp.route("/activity")
 def activity():
     return render_template("activity.html", pg=services.paginate(select(AuditLog).order_by(AuditLog.id.desc()), page()))
+
+
+@bp.route("/activity/export.xlsx")
+def activity_export():
+    return download("Activity", ["S.No", "When (UTC)", "Who", "Action", "Details", "From"], select(AuditLog).order_by(AuditLog.id.desc()),
+                    lambda i, r: [i, when(r.at), r.actor, r.action, r.detail, r.ip])
 
 
 @bp.route("/settings", methods=["GET", "POST"])
