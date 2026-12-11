@@ -1,0 +1,84 @@
+# Worker Onboarding Digitizer
+
+Turns a new worker's paperwork into one reviewed record, and keeps attendance. A person uploads the handwritten
+BIO-DATA form and any of Aadhaar, PAN, cheque or passbook and a photo. The app reads them, marks how sure it is
+about each value, and the person confirms or fixes them before saving. All reading happens on the server: no paid
+API, no cloud OCR, no outside network call.
+
+## What it does
+- **Companies** (under Settings): the businesses you supply workers to, with GST number (optional, checked for
+  Indian companies), address and contact. Names are unique.
+  A company can be deactivated but not deleted, so old worker records keep it.
+- **Upload**: choose the company first, then add pictures (JPG, PNG or WebP; at most 10 pictures and 20 MB a time).
+- **Review**: values to check come first, with the handwritten line or the source document beside them. Required:
+  the company, the fields printed on the form, and the worker's permission.
+- **Workers**: search, filters, CSV export, one-page PDF with Hindi labels. On a worker's page, change the remark
+  (Working, On Leave, Left) and end date, and edit salary, PF and ESIC numbers.
+  Aadhaar numbers are masked unless you ask to see them.
+- **Attendance**: In / Out / Clear for today, Working or Holiday (Sundays start as Holiday), and a month view per
+  worker with overtime pay. Pay per hour = salary / (days x usual hours); overtime pay = overtime hours x pay per
+  hour x rate. Times are India time. One In and one Out per day, so night shifts past midnight are not supported.
+- **Accuracy**: how often automatic values were accepted unchanged. The log holds no personal values.
+
+## What the field labels mean
+| Label | Meaning |
+|---|---|
+| Needs your attention | A required value is missing, or the value failed a check |
+| Please check | Read automatically; compare it with the document |
+| Confirmed | Valid checksum or format **and** a second document agrees |
+| Typed by hand | Entered by a person |
+| Empty | Nothing found |
+
+Handwriting is read poorly by free engines: treat form values as suggestions. The Aadhaar secure QR is decoded,
+but the UIDAI digital signature is not verified.
+
+## How it is hosted
+The app is a plain WSGI (Flask) application installed by the RS Infotech portal from this repository
+(`portal-app.json`, address `/worker-digitizer/`). It follows the portal's app contract:
+- The portal does login, sessions and access. This app has no login and sets no cookie.
+- It uses the portal's database engine and creates its own tables, all starting with `worker_digitizer_`, on first
+  use. Every row carries the portal company's id and every query filters on it.
+- Every signed-in user of a portal company has the full app, including full Aadhaar numbers.
+- Uploaded documents live in `tmp/worker_digitizer/` inside the app folder until the record is saved or discarded,
+  and are removed after an hour of inactivity (checked at the next upload). Only the worker's photo is kept, as a
+  small JPEG in the database. An update of the app discards records that were not yet saved.
+- Forms are sent by script with an `X-Requested-With` header; the server refuses posts without it.
+- Logs go to stderr only.
+
+**Back up the portal database**: it is the only copy of the worker records.
+
+## Hosting notes
+- Python 3.10 or newer. `requirements.txt` needs no system packages. The portal provides Flask and SQLAlchemy.
+- Install size: the OCR engine (RapidOCR with its models, ONNX Runtime, OpenCV) is a few hundred MB.
+- Memory: about 61 MB per process after start; **peak 620 MB** (`ru_maxrss`) for one full OCR run on a synthetic
+  form and Aadhaar, measured on Linux (`python:3.11-slim`, 16 CPUs) with `python tests/measure_memory.py`.
+- Checked on Linux without `libGL` and with the network off, and the tests pass on MariaDB 11. The portal's own
+  host has not been tried yet.
+- ONNX Runtime's usage reporting to Microsoft is switched off (`ORT_DISABLE_TELEMETRY`, set in `wd_core/ocr.py`).
+- OCR libraries load on the first upload, not at start. One OCR job runs at a time **per Python process**; others
+  get "try again in a minute". If the host runs several processes, each can run one job and holds its own model.
+- `wd_core` is deliberately not called `core`: all portal apps share one Python process.
+
+## Development
+```
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements-dev.txt
+python dev_server.py
+```
+Open http://127.0.0.1:8600/. `dev_server.py` plays the portal's part (a signed-in user, a SQLite file in `tmp/`,
+the table prefix). It has no login; never deploy it. `DEV_COMPANY_ID` switches the portal company.
+
+Tests: `pytest`. Colour contrast table: `python tests/test_contrast.py`. Memory (Linux):
+`python tests/measure_memory.py`.
+
+Never commit real documents; `.gitignore` covers the local folders and database files used for testing.
+
+## Layout
+| Path | Contents |
+|---|---|
+| `worker_digitizer_app.py` | Routes |
+| `templates/`, `static/` | Pages, one stylesheet, one script |
+| `wd_core/` | Reading documents, merging, validation, attendance, PDF, database |
+| `config/dictionaries.json` | Starting word lists for designation, department, education |
+| `assets/fonts/` | Noto Sans Devanagari for the PDF (OFL licence) |
