@@ -29,9 +29,11 @@ def env(tmp_path):
     dbm.engine.dispose()
 
 
-def make_user(name, role="user", company=None, pw=PW, must_change=False, email=None):
+def make_user(name, role="user", company=None, pw=PW, must_change=False, email=None, apps="all"):
     u = User(username=name, role=role, company_id=company.id if company else None, must_change_password=must_change,
              email=email or f"{name}@example.com", password_hash=security.hash_password(pw))
+    if company and apps == "all":
+        u.apps = list(company.apps)  # like the admin form: a new person starts with every app of the company, unless unticked
     Session.add(u)
     Session.commit()
     return u

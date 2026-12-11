@@ -125,8 +125,8 @@ def apps():
         return redirect(url_for("auth.login"))
     if g.user.must_change_password:
         return redirect(url_for("auth.change_password"))
-    company = g.user.company
-    items = [a for a in (company.apps if company else []) if a.enabled]
+    company_ids = {a.id for a in g.user.company.apps} if g.user.company else set()
+    items = [a for a in g.user.apps if a.enabled and a.id in company_ids]  # the person's own apps, still held by the company
     if len(items) == 1:
         return redirect("/" + items[0].slug + "/")
     return render_template("apps.html", items=items)

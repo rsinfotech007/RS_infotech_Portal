@@ -1,10 +1,11 @@
 {% extends "base.html" %}{% block title %}Users{% endblock %}
 {% block body %}<h1>People with accounts</h1><p><a class="btn" href="{{ url_for('admin.user_new', company=cid) }}">Add a person</a></p>
-<div class="card"><table class="stack"><thead><tr><th>Username</th><th>Company</th><th>Last login</th><th>Status</th><th></th></tr></thead><tbody>
+<div class="card"><table class="stack"><thead><tr><th>Username</th><th>Company</th><th>Apps</th><th>Last login</th><th>Status</th><th></th></tr></thead><tbody>
 {% for u in pg['items'] %}<tr><td data-l="Username"><b>{{ u.username }}</b>{% if u.role == 'admin' %} <span class="tag">administrator</span>{% endif %}</td>
 <td data-l="Company">{{ u.company.name if u.company else '—' }}</td>
+<td data-l="Apps">{% if u.role == 'admin' %}<span class="muted">—</span>{% else %}{% for a in u.apps %}<span class="tag">{{ a.name }}</span> {% else %}<span class="muted">none</span>{% endfor %}{% endif %}</td>
 <td data-l="Last login">{{ u.last_login_at.strftime('%d %b %Y %H:%M') if u.last_login_at else 'Never' }}</td>
 <td data-l="Status">{% if u.disabled %}<span class="tag off">Switched off</span>{% elif u.must_change_password %}<span class="tag">Must choose a password</span>{% else %}<span class="tag on">Working</span>{% endif %}</td>
 <td><a class="btn alt" href="{{ url_for('admin.user_view', uid=u.id) }}">Manage</a></td></tr>
-{% else %}<tr><td colspan="5">No people yet.</td></tr>{% endfor %}</tbody></table>
+{% else %}<tr><td colspan="6">No people yet.</td></tr>{% endfor %}</tbody></table>
 {% set extra = ('company=%d&' % cid) if cid else '' %}{% include "_pager.html" %}</div>{% endblock %}

@@ -1,7 +1,15 @@
 {% extends "base.html" %}{% block title %}{{ c.name if c else "New company" }}{% endblock %}
 {% block body %}<h1>{{ c.name if c else "Add a client company" }}</h1>
 <div class="card"><form method="post">{% include "_csrf.html" %}
-<label for="n">Company name</label><input id="n" name="name" type="text" value="{{ c.name if c else '' }}" required>
+<label for="n">Company name</label><input id="n" name="name" type="text" value="{{ f.name }}" required>
+<label for="g">GST number (optional)</label><input id="g" name="gst_number" type="text" value="{{ f.gst_number }}" maxlength="15" autocapitalize="characters" placeholder="27ABCDE1234F1Z5">
+<label for="a1">Address line 1</label><input id="a1" name="address1" type="text" value="{{ f.address1 }}" maxlength="150">
+<label for="a2">Address line 2</label><input id="a2" name="address2" type="text" value="{{ f.address2 }}" maxlength="150">
+<label for="country">Country</label><select id="country" name="country" data-states='{{ states|tojson }}'>
+<option value="">— Choose a country —</option>{% for n in countries %}<option {{ 'selected' if n == f.country }}>{{ n }}</option>{% endfor %}</select>
+<label for="state">State</label><select id="state" name="state">
+{% if state_list %}<option value="">— Choose a state —</option>{% for n in state_list %}<option {{ 'selected' if n == f.state }}>{{ n }}</option>{% endfor %}{% else %}<option value="">Not applicable</option>{% endif %}</select>
+<label for="city">City</label><input id="city" name="city" type="text" value="{{ f.city }}" maxlength="80">
 <h2>Which applications does this company get?</h2>
 {% for a in all_apps %}<label class="check"><input type="checkbox" name="apps" value="{{ a.id }}" {{ 'checked' if a.id in chosen }}> {{ a.name }}{% if not a.enabled %} <span class="tag off">switched off</span>{% endif %}</label>{% else %}<p class="muted">No applications are installed yet.</p>{% endfor %}
 <button>{{ "Save" if c else "Add company" }}</button><a class="btn alt" href="{{ url_for('admin.companies') }}">Back</a></form></div>

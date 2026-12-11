@@ -436,7 +436,8 @@ def test_migration_sql_renders_for_mariadb(monkeypatch):
     command.upgrade(cfg, "head", sql=True)
     sql = cfg.output_buffer.getvalue()
     for want in ("CREATE TABLE app_releases", "ADD COLUMN token_enc TEXT", "AUTO_INCREMENT", "fk_app_releases_app_id",
-                 "ADD COLUMN status VARCHAR(12) NOT NULL DEFAULT 'idle'", "CREATE TABLE password_requests"):
+                 "ADD COLUMN status VARCHAR(12) NOT NULL DEFAULT 'idle'", "CREATE TABLE password_requests",
+                 "ALTER TABLE companies ADD COLUMN gst_number VARCHAR(15) NOT NULL DEFAULT ''"):
         assert want in sql
     assert "AUTOINCREMENT" not in sql and "release_name" in sql and "`release` " not in sql
 

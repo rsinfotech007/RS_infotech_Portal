@@ -3,9 +3,9 @@ import re
 
 from flask import Blueprint, abort, current_app, flash, g, redirect, render_template, request, url_for
 from sqlalchemy import func, select
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import joinedload, selectinload
 
-from . import diagnostics, installer, security, services
+from . import diagnostics, geo, installer, security, services
 from .db import Session, utcnow
 from .models import App, AppRelease, AuditLog, Company, PasswordRequest, User
 
@@ -66,50 +66,96 @@ def companies():
     return render_template("companies.html", pg=pg, counts=counts)
 
 
+def _grant(u, ids):
+    """Give u exactly these apps, but only ones the company has (a tampered id is ignored)."""
+    allowed = {a.id for a in u.company.apps} if u.company else set()
+    wanted = [i for i in ids if i in allowed]
+    u.apps = Session.scalars(select(App).where(App.id.in_(wanted))).all() if wanted else []
+
+
+def _ids(name="apps"):
+    return [int(i) for i in request.form.getlist(name) if i.isdigit()]
+
+
 def _apply_apps(company):
     ids = [int(i) for i in request.form.getlist("apps") if i.isdigit()]
     company.apps = Session.scalars(select(App).where(App.id.in_(ids))).all() if ids else []
+
+
+GST_RE = re.compile(r"[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]")
+
+
+def _details():
+    """The company's text fields from the form -> (values, error message or None)."""
+    f = request.form
+    v = {k: f.get(k, "").strip()[:n] for k, n in (("name", 120), ("address1", 150), ("address2", 150), ("city", 80))}
+    v["gst_number"] = f.get("gst_number", "").strip().upper().replace(" ", "")[:15]
+    v["country"], v["state"] = f.get("country", "").strip(), f.get("state", "").strip()
+    err = None
+    if not v["name"]:
+        err = "Please type the company name."
+    elif v["gst_number"] and not GST_RE.fullmatch(v["gst_number"]):
+        err = "The GST number must have 15 letters and numbers, for example 27ABCDE1234F1Z5."
+    elif v["country"] and v["country"] not in geo.COUNTRIES:
+        err = "Please choose the country from the list."
+    elif v["state"] and v["state"] not in geo.STATES.get(v["country"], []):
+        err = "Please choose the state from the list."
+    return v, err
+
+
+def _company_form(c, v, all_apps, chosen, **kw):
+    return render_template("company_form.html", c=c, f=v, all_apps=all_apps, chosen=chosen, countries=geo.COUNTRIES,
+                           states=geo.STATES, state_list=geo.STATES.get(v.get("country"), []), **kw)
 
 
 @bp.route("/companies/new", methods=["GET", "POST"])
 def company_new():
     services.sync_apps()
     all_apps = Session.scalars(select(App).order_by(App.name)).all()
+    v, chosen = {"country": "India"}, set()
     if request.method == "POST":
-        name = request.form.get("name", "").strip()[:120]
-        if not name:
-            bad("Please type the company name.")
-        elif Session.scalar(select(Company).where(Company.name == name)):
-            bad("A company with that name already exists.")
+        v, err = _details()
+        chosen = {int(i) for i in request.form.getlist("apps") if i.isdigit()}
+        if not err and Session.scalar(select(Company).where(Company.name == v["name"])):
+            err = "A company with that name already exists."
+        if err:
+            bad(err)
         else:
-            c = Company(name=name)
+            c = Company(**v)
             _apply_apps(c)
             Session.add(c)
             Session.commit()
-            services.audit("company_created", name)
-            ok(f"The company “{name}” was added.")
+            services.audit("company_created", v["name"])
+            ok(f"The company “{v['name']}” was added.")
             return back("admin.company_edit", cid=c.id)
-    return render_template("company_form.html", c=None, all_apps=all_apps, chosen=set())
+    return _company_form(None, v, all_apps, chosen)
 
 
 @bp.route("/companies/<int:cid>", methods=["GET", "POST"])
 def company_edit(cid):
     c = Session.get(Company, cid) or abort404()
     all_apps = Session.scalars(select(App).order_by(App.name)).all()
+    v = {k: getattr(c, k) for k in ("name", "gst_number", "address1", "address2", "city", "state", "country")}
+    chosen = {a.id for a in c.apps}
     if request.method == "POST":
-        name = request.form.get("name", "").strip()[:120]
-        clash = Session.scalar(select(Company).where(Company.name == name, Company.id != cid))
-        if not name or clash:
-            bad("Please type a company name that is not used by another company.")
+        v, err = _details()
+        chosen = {int(i) for i in request.form.getlist("apps") if i.isdigit()}
+        if not err and Session.scalar(select(Company).where(Company.name == v["name"], Company.id != cid)):
+            err = "Please type a company name that is not used by another company."
+        if err:
+            bad(err)
         else:
-            c.name = name
+            for k, val in v.items():
+                setattr(c, k, val)
             _apply_apps(c)
+            for person in Session.scalars(select(User).where(User.company_id == cid)):
+                person.apps = [a for a in person.apps if a in c.apps]
             Session.commit()
-            services.audit("company_updated", f"{name}: apps {', '.join(a.slug for a in c.apps) or 'none'}")
+            services.audit("company_updated", f"{v['name']}: apps {', '.join(a.slug for a in c.apps) or 'none'}")
             ok("Saved.")
             return back("admin.company_edit", cid=cid)
     users = Session.scalars(select(User).where(User.company_id == cid).order_by(User.username).limit(25)).all()
-    return render_template("company_form.html", c=c, all_apps=all_apps, chosen={a.id for a in c.apps}, users=users)
+    return _company_form(c, v, all_apps, chosen, users=users)
 
 
 def abort404():
@@ -119,7 +165,7 @@ def abort404():
 # ---- users -----------------------------------------------------------------
 @bp.route("/users")
 def users():
-    stmt = select(User).order_by(User.username)
+    stmt = select(User).order_by(User.username).options(selectinload(User.apps))
     cid = request.args.get("company", type=int)
     if cid:
         stmt = stmt.where(User.company_id == cid)
@@ -148,10 +194,15 @@ def user_new():
             u = User(username=username, email=email, role=role, company_id=cid, must_change_password=True,
                      password_hash=security.hash_password(pw))
             Session.add(u)
+            Session.flush()
+            u.company = Session.get(Company, cid) if cid else None
+            _grant(u, _ids())
             Session.commit()
-            services.audit("user_created", f"{username} ({role})")
+            services.audit("user_created", f"{username} ({role}); apps: {', '.join(a.slug for a in u.apps) or 'none'}")
             return slip(u, pw, "New account created")
-    return render_template("user_form.html", companies=companies_, cid=request.args.get("company", type=int))
+    chosen = _ids() if request.method == "POST" else None  # None = nothing chosen yet: tick everything
+    return render_template("user_form.html", companies=companies_, cid=request.form.get("company_id", type=int) or request.args.get("company", type=int),
+                           app_map={c.id: [[a.id, a.name] for a in c.apps] for c in companies_}, chosen=chosen)
 
 
 def give_password(u):
@@ -205,9 +256,20 @@ def user_action(uid, action):
             bad("Please choose a company.")
         else:
             u.company_id = cid
+            Session.flush()
+            u.company = Session.get(Company, cid)
+            _grant(u, [a.id for a in u.apps])  # keeps only the apps the new company also has
             Session.commit()
             services.audit("user_moved", f"{u.username} to company {cid}")
-            ok("Moved to the other company.")
+            ok("Moved to the other company. Please check which apps this person may open.")
+    elif action == "apps":
+        if u.role != "user" or not u.company:
+            bad("Only people who belong to a company can be given apps.")
+        else:
+            _grant(u, _ids())
+            Session.commit()
+            services.audit("user_apps_changed", f"{u.username}: {', '.join(a.slug for a in u.apps) or 'none'}")
+            ok("Saved. " + (f"{u.username} can open: {', '.join(a.name for a in u.apps)}." if u.apps else f"{u.username} cannot open any app now."))
     elif action == "reset-2fa":
         u.totp_secret, u.totp_confirmed = None, False
         Session.commit()

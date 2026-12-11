@@ -12,7 +12,7 @@ from sqlalchemy import select
 
 from . import db, security, services
 from .db import Session
-from .models import App, company_apps
+from .models import App, company_apps, user_apps
 
 log = logging.getLogger("portal")
 RESERVED = services.RESERVED
@@ -71,7 +71,8 @@ class Gateway:
         if not row or not row.enabled:
             return self._reply(sr, _page(environ, "404 Not Found", "Page not found", "We could not find that page."))
         allowed = user.company_id is not None and Session.execute(
-            select(company_apps.c.app_id).where(company_apps.c.company_id == user.company_id, company_apps.c.app_id == row.id)).first()
+            select(user_apps.c.app_id).join(company_apps, company_apps.c.app_id == user_apps.c.app_id)
+            .where(user_apps.c.user_id == user.id, company_apps.c.company_id == user.company_id, user_apps.c.app_id == row.id)).first()
         if not allowed:
             return self._reply(sr, _page(environ, "403 Forbidden", "No access", "Your company does not have access to this application. Please contact RS Infotech."))
         identity = {"id": user.id, "username": user.username, "company_id": user.company_id, "role": user.role}

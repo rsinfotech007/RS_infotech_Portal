@@ -11,7 +11,12 @@ Wrong passwords since last good login: <b>{{ u.failed_count }}</b></p>
 {{ act('logout-everywhere', 'Log out everywhere', 'Log ' ~ u.username ~ ' out on every phone and computer?') }}
 {% if u.role == 'admin' and two_step %}{{ act('reset-2fa', 'Reset two-step code', 'Reset the two-step phone code for ' ~ u.username ~ '?') }}{% endif %}
 {{ act('delete', 'Remove this person', 'Remove ' ~ u.username ~ ' for good? This cannot be undone.', 'danger') }}</div>
+{% if u.role == 'user' and u.company %}<div class="card"><h2>Which apps can {{ u.username }} open?</h2>
+<p class="muted">Only apps that {{ u.company.name }} has can be chosen. Someone with no tick cannot open that app, even though the company has it.</p>
+<form method="post" action="{{ url_for('admin.user_action', uid=u.id, action='apps') }}">{% include "_csrf.html" %}
+{% set mine = u.apps | map(attribute='id') | list %}{% for a in u.company.apps %}<label class="check"><input type="checkbox" name="apps" value="{{ a.id }}" {{ 'checked' if a.id in mine }}> {{ a.name }}{% if not a.enabled %} <span class="tag off">switched off</span>{% endif %}</label>{% else %}<p class="muted">{{ u.company.name }} has no apps yet. Give it some under “Companies”.</p>{% endfor %}
+{% if u.company.apps %}<button>Save app access</button>{% endif %}</form></div>{% endif %}
 {% if u.role == 'user' %}<div class="card"><h2>Move to another company</h2><form method="post" action="{{ url_for('admin.user_action', uid=u.id, action='move') }}">{% include "_csrf.html" %}
 <select name="company_id" aria-label="Company">{% for c in companies %}<option value="{{ c.id }}" {{ 'selected' if c.id == u.company_id }}>{{ c.name }}</option>{% endfor %}</select>
-<button data-confirm="Move {{ u.username }} to the chosen company? They will see that company's data.">Move</button></form></div>{% endif %}
+<button data-confirm="Move {{ u.username }} to the chosen company? They will see that company's data, and only the apps both companies have stay with them.">Move</button></form></div>{% endif %}
 <a class="btn alt" href="{{ url_for('admin.users') }}">Back to the list</a>{% endblock %}

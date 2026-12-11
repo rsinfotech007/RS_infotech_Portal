@@ -1,3 +1,4 @@
+import io
 import re
 import time
 from datetime import timedelta
@@ -5,12 +6,12 @@ from pathlib import Path
 
 import pyotp
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from conftest import PW, login, make_company, make_user, post, token
 from portal import security, services
 from portal.db import Session, utcnow
-from portal.models import AuditLog, PasswordRequest, User
+from portal.models import AuditLog, Company, PasswordRequest, User
 
 
 # ---- login -----------------------------------------------------------------
@@ -119,7 +120,8 @@ def create_via_admin(env, name="newbie", company=None):
     admin = make_user("boss", "admin") if not Session.scalar(select(User).where(User.username == "boss")) else None
     c = env.client()
     login(c, "boss", admin=True)
-    r = post(c, "/admin/users/new", {"username": name, "email": f"{name}@example.com", "role": "user", "company_id": company.id})
+    r = post(c, "/admin/users/new", {"username": name, "email": f"{name}@example.com", "role": "user", "company_id": company.id,
+                         "apps": [str(a.id) for a in company.apps]})
     assert r.status_code == 200
     html = r.get_data(as_text=True)
     return re.search(r'id="pw">(.*?)</dd>', html).group(1), html, c
@@ -482,3 +484,190 @@ def test_settings_page_shows_both_cards(env):
     html = c.get("/admin/settings").get_data(as_text=True)
     assert "Administrator sign-in" in html and "Make a new webhook secret" in html
     assert "<title>Settings · R&amp;S Info Tech</title>" in html  # the title block holds only the title
+
+
+# ---- company details and client list --------------------------------------------
+FULL = {"name": "Zed Traders", "gst_number": "27abcde1234f1z5", "address1": "12 Market Road", "address2": "Near Station",
+        "country": "India", "state": "Maharashtra", "city": "Pune"}
+
+
+def test_company_details_are_saved_and_listed(env):
+    make_user("boss", "admin")
+    c = env.client(); login(c, "boss", admin=True)
+    hello = make_company("Other").apps[0]
+    form = c.get("/admin/companies/new").get_data(as_text=True)
+    assert re.search(r'<select id="country"', form) and re.search(r'<select id="state"', form)  # dropdowns, not text boxes
+    assert not re.search(r'<input[^>]*name="(country|state)"', form)
+    assert "<option selected>India</option>" in form and re.search(r"<option\s*>Maharashtra</option>", form)  # India is the default
+    r = post(c, "/admin/companies/new", {**FULL, "apps": [str(hello.id)]}, follow_redirects=True)
+    assert "was added" in r.get_data(as_text=True)
+    co = Session.scalar(select(Company).where(Company.name == "Zed Traders"))
+    assert co.gst_number == "27ABCDE1234F1Z5" and co.state == "Maharashtra" and co.apps[0].id == hello.id
+    page = c.get("/admin/companies").get_data(as_text=True)
+    assert "S.No" in page and "Client list" in page
+    assert "12 Market Road, Near Station, Pune, Maharashtra, India" in page  # whole address in one column
+    assert "27ABCDE1234F1Z5" in page
+    # edit keeps working and shows the saved values
+    edit = c.get(f"/admin/companies/{co.id}").get_data(as_text=True)
+    assert 'value="12 Market Road"' in edit and "<option selected>Maharashtra</option>" in edit
+    post(c, f"/admin/companies/{co.id}", {**FULL, "city": "Mumbai", "state": "Gujarat"})
+    assert Session.scalar(select(Company.city).where(Company.id == co.id)) == "Mumbai"
+
+
+@pytest.mark.parametrize("patch,msg", [
+    ({"gst_number": "123"}, "GST number must have 15"),
+    ({"country": "Atlantis"}, "choose the country"),
+    ({"state": "Texas"}, "choose the state"),            # a US state with country India
+    ({"country": "France", "state": "Paris"}, "choose the state"),  # no state list for France
+])
+def test_company_details_validation(env, patch, msg):
+    make_user("boss", "admin")
+    c = env.client(); login(c, "boss", admin=True)
+    r = post(c, "/admin/companies/new", {**FULL, **patch})
+    html = r.get_data(as_text=True)
+    assert msg in html and 'value="Zed Traders"' in html  # message shown and what was typed is kept
+    assert Session.scalar(select(Company).where(Company.name == "Zed Traders")) is None
+
+
+def test_company_details_are_optional_and_list_is_numbered_across_pages(env):
+    make_user("boss", "admin")
+    c = env.client(); login(c, "boss", admin=True)
+    post(c, "/admin/companies/new", {"name": "Only Name"})  # only the name is required
+    assert Session.scalar(select(Company).where(Company.name == "Only Name")).full_address == ""
+    for i in range(26):
+        Session.add(Company(name=f"Co {i:02d}"))
+    Session.commit()
+    p2 = c.get("/admin/companies?page=2").get_data(as_text=True)
+    assert '<td class="num" data-l="S.No">26</td>' in p2 and '<td class="num" data-l="S.No">27</td>' in p2  # numbering continues
+
+
+def test_migration_0004_adds_company_columns(tmp_path, monkeypatch):
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import create_engine, inspect
+    url = f"sqlite:///{tmp_path / 'c.sqlite'}"
+    monkeypatch.setenv("DATABASE_URL", url)
+    command.upgrade(Config("alembic.ini"), "head")
+    cols = {c["name"] for c in inspect(create_engine(url)).get_columns("companies")}
+    assert {"gst_number", "address1", "address2", "city", "state", "country"} <= cols
+    command.upgrade(Config("alembic.ini"), "head")  # re-run is harmless
+
+
+# ---- per-user app access -----------------------------------------------------------
+def two_app_company(name="Duo"):
+    from portal.models import App
+    notes = App(slug="notes", name="Notes"); Session.add(notes); Session.commit()
+    co = make_company(name)
+    co.apps = co.apps + [notes]
+    Session.commit()
+    return co, co.apps[0], notes  # company, hello, notes
+
+
+def app_ids(username):
+    return {a.slug for a in Session.scalar(select(User).where(User.username == username)).apps}
+
+
+def test_user_only_opens_the_apps_they_were_given(env):
+    co, hello, notes = two_app_company()
+    u = make_user("ann", company=co, apps="none")
+    u.apps = [hello]; Session.commit()
+    make_user("bob", company=co)  # starts with both
+    make_user("cy", company=co, apps="none")
+    a, b, cy = env.client(), env.client(), env.client()
+    for cl, n in ((a, "ann"), (b, "bob"), (cy, "cy")):
+        login(cl, n)
+    assert a.get("/hello/").status_code == 200 and a.get("/notes/").status_code == 403  # company has it, ann does not
+    assert b.get("/hello/").status_code == 200 and b.get("/notes/").status_code != 403  # bob has both (notes has no code here: 503)
+    assert "No applications have been given to you" in cy.get("/apps").get_data(as_text=True)  # none: empty list
+    assert cy.get("/hello/").status_code == 403
+    picker = b.get("/apps")
+    assert picker.status_code == 200 and "Hello" in picker.get_data(as_text=True) and "Notes" in picker.get_data(as_text=True)
+    assert a.get("/apps").headers["Location"] == "/hello/"  # one app: the picker is skipped
+
+
+def test_company_must_also_have_the_app(env):
+    co, hello, notes = two_app_company()
+    u = make_user("ann", company=co)
+    co.apps = [hello]; Session.commit()  # the company loses "notes" but ann's row is still there
+    c = env.client(); login(c, "ann")
+    assert c.get("/notes/").status_code == 403 and c.get("/hello/").status_code == 200
+
+
+def test_admin_chooses_apps_when_creating_and_later(env):
+    co, hello, notes = two_app_company()
+    other = make_company("Other", with_hello=False)
+    from portal.models import App
+    foreign = App(slug="foreign", name="Foreign"); Session.add(foreign); Session.commit()
+    other.apps = [foreign]; Session.commit()
+    make_user("boss", "admin")
+    adm = env.client(); login(adm, "boss", admin=True)
+    form = adm.get("/admin/users/new").get_data(as_text=True)
+    assert 'id="app-boxes"' in form and f'"{co.id}"' in form and "Notes" in form  # the page knows each company's apps
+    # only hello ticked; a forged id of an app the company does not have is ignored
+    post(adm, "/admin/users/new", {"username": "newbie", "role": "user", "company_id": co.id, "apps": [str(hello.id), str(foreign.id)]})
+    assert app_ids("newbie") == {"hello"}
+    uid = Session.scalar(select(User.id).where(User.username == "newbie"))
+    page = adm.get(f"/admin/users/{uid}").get_data(as_text=True)
+    assert "Which apps can newbie open?" in page and re.search(rf'value="{hello.id}" checked', page) and not re.search(rf'value="{notes.id}" checked', page)
+    r = post(adm, f"/admin/users/{uid}/apps", {"apps": [str(notes.id)]}, follow_redirects=True)
+    assert "can open: Notes" in r.get_data(as_text=True) and app_ids("newbie") == {"notes"}
+    r = post(adm, f"/admin/users/{uid}/apps", {}, follow_redirects=True)
+    assert app_ids("newbie") == set() and "cannot open any app" in r.get_data(as_text=True)
+    assert Session.scalar(select(AuditLog).where(AuditLog.action == "user_apps_changed"))
+    assert "<th>Apps</th>" in adm.get("/admin/users").get_data(as_text=True)
+
+
+def test_taking_an_app_from_the_company_or_moving_trims_access(env):
+    co, hello, notes = two_app_company()
+    solo = make_company("Solo", with_hello=False)
+    solo.apps = [notes]; Session.commit()
+    ann = make_user("ann", company=co)
+    make_user("boss", "admin")
+    adm = env.client(); login(adm, "boss", admin=True)
+    post(adm, f"/admin/companies/{co.id}", {"name": "Duo", "apps": [str(hello.id)]})  # notes removed from the company
+    assert app_ids("ann") == {"hello"}
+    post(adm, f"/admin/companies/{co.id}", {"name": "Duo", "apps": [str(hello.id), str(notes.id)]})  # added back: ann does NOT get it again
+    assert app_ids("ann") == {"hello"}
+    r = post(adm, f"/admin/users/{ann.id}/move", {"company_id": solo.id}, follow_redirects=True)  # Solo has only notes
+    assert app_ids("ann") == set() and "check which apps" in r.get_data(as_text=True)
+
+
+def test_deleting_a_person_or_app_cleans_access_rows(env):
+    co, hello, notes = two_app_company()
+    ann = make_user("ann", company=co)
+    make_user("boss", "admin")
+    adm = env.client(); login(adm, "boss", admin=True)
+    post(adm, f"/admin/users/{ann.id}/delete")
+    assert Session.execute(text("select count(*) from user_apps")).scalar() == 0
+
+
+def test_migration_0005_gives_existing_users_what_they_had(tmp_path, monkeypatch):
+    from alembic import command
+    from alembic.config import Config
+    from sqlalchemy import create_engine
+    url = f"sqlite:///{tmp_path / 'u.sqlite'}"
+    monkeypatch.setenv("DATABASE_URL", url)
+    command.upgrade(Config("alembic.ini"), "0004")
+    e = create_engine(url)
+    with e.begin() as c:
+        c.execute(text("insert into apps (id,slug,name,repo_url,branch,enabled,created_at,current_release,status,status_detail) values (1,'a','A','','main',1,'2026-01-01','','idle',''),(2,'b','B','','main',1,'2026-01-01','','idle','')"))
+        c.execute(text("insert into companies (id,name,created_at,gst_number,address1,address2,city,state,country) values (1,'C','2026-01-01','','','','','','')"))
+        c.execute(text("insert into company_apps values (1,1),(1,2)"))
+        for i, role, co in ((1, "user", 1), (2, "admin", None)):
+            c.execute(text("insert into users (id,username,email,password_hash,role,company_id,disabled,must_change_password,failed_count,totp_confirmed,session_version,created_at) "
+                           f"values ({i},'u{i}','','x','{role}',{'null' if co is None else co},0,0,0,0,1,'2026-01-01')"))
+    command.upgrade(Config("alembic.ini"), "head")
+    with e.connect() as c:
+        rows = sorted(c.execute(text("select user_id, app_id from user_apps")).all())
+    assert rows == [(1, 1), (1, 2)]  # the client user keeps both apps; the admin gets none
+    command.upgrade(Config("alembic.ini"), "head")  # re-run adds nothing
+
+
+def test_migration_0005_sql_for_mariadb(monkeypatch):
+    from alembic import command
+    from alembic.config import Config
+    monkeypatch.setenv("DATABASE_URL", "mysql+pymysql://u:p@localhost/db?charset=utf8mb4")
+    cfg = Config("alembic.ini"); cfg.output_buffer = io.StringIO()
+    command.upgrade(cfg, "0004:0005", sql=True)
+    sql = cfg.output_buffer.getvalue()
+    assert "CREATE TABLE user_apps" in sql and "pk_user_apps" in sql and "INSERT INTO user_apps" in sql and "AUTOINCREMENT" not in sql

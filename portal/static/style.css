@@ -106,3 +106,11 @@ tbody tr:hover{background:#f8fbff}
 form.inline{display:inline;margin:0}
 .msg+form,.hint+.msg{margin-top:16px}
 .brand img{background:#fff;border-radius:10px;padding:6px 12px;box-shadow:var(--shadow)}
+
+/* client list: spreadsheet look (grid lines, numbered rows) */
+table.sheet{border:1px solid #9fb2cc}
+table.sheet th,table.sheet td{border:1px solid var(--line)}
+table.sheet th{background:var(--pale);position:sticky;top:0}
+table.sheet tbody tr:nth-child(even){background:#fafcff}
+table.sheet .num{text-align:right;white-space:nowrap}
+@media (max-width:640px){table.sheet,table.sheet th,table.sheet td{border:0}table.sheet tbody tr:nth-child(even){background:none}table.sheet .num{text-align:left}}

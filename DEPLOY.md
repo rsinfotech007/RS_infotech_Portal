@@ -47,10 +47,12 @@ Each step is marked **[ADMIN]** (browser only, cPanel) or **[DEVELOPER]** (needs
 ## Before you push (every time a migration is included)
 **[ADMIN]** The deploy runs `alembic upgrade head` by itself, and MariaDB cannot undo a half-finished schema change. So **before you push** a version that includes a new migration (the Phase 2 push does): cPanel → *Cron Jobs* is for nightly copies, but make one **by hand now**: cPanel → *Backup* → *Download a MySQL Database Backup* → pick the portal database → keep the file. Then push.
 
+**Per-person app access (migration `0005`):** the first deploy that includes it gives every existing client user all the apps their company has today, so nobody loses access. From then on access is chosen per person.
+
 ## Adding an app from GitHub  **[ADMIN]**
 1. *Admin → Apps → Add an app from GitHub*. Paste the link (`https://github.com/owner/name`), keep branch `main`, tick the box that says the app was written by us, press **Add and install**. Wait a minute and refresh: the line under the app should say *Installed version …*.
 2. **Private repository?** On GitHub: *Settings (your profile) → Developer settings → Personal access tokens → Fine-grained tokens → Generate*. Choose **only the one repository**, permission **Contents: Read-only**, nothing else. Copy the token, tick “This repository is private” and paste it. It is stored encrypted and never shown again; to change it, Remove the app and Add it again.
-3. Give the app to a company: *Companies → (company) → tick the app → Save*.
+3. Give the app to a company: *Companies → (company) → tick the app → Save*. Then give it to the people who need it: *Users → (person) → “Which apps can … open?”*. A person can open an app only when the **company has it and the person was given it**. A new app is not given to existing people automatically.
 4. **Update** = press **Deploy / Update**. **Roll back** = press **Roll back** (goes back one version; installed packages are not removed). Only one install runs at a time: if you see *Another install is still running*, wait and try again.
 5. **Automatic updates (optional webhook):** *Settings → Make a new webhook secret* (shown once: copy it). In the app's GitHub repository: *Settings → Webhooks → Add webhook*: **Payload URL** `https://app.infotech-rs.com/hooks/github/<app address>` (also shown on the app's card once a secret exists), **Content type** `application/json`, **Secret** the one you copied, **Just the push event**. A push to the app's branch then updates it.
 

@@ -11,10 +11,11 @@
 ## Schema
 | table | columns |
 |---|---|
-| companies | id, name (unique), created_at |
+| companies | id, name (unique), created_at, gst_number, address1, address2, city, state, country |
 | users | id, username (unique, lowercase), email, password_hash (argon2id), role (`admin`/`user`), company_id (null for admins), disabled, must_change_password, failed_count, last_login_at, totp_secret (Fernet), totp_confirmed, session_version, created_at |
 | apps | id, slug (unique), name, repo_url, branch, enabled, created_at |
-| company_apps | company_id, app_id (composite PK, cascade) |
+| company_apps | company_id, app_id (composite PK, cascade): the apps a company has |
+| user_apps | user_id, app_id (composite PK, cascade): the apps a person may open (must also be in company_apps) |
 | audit_log | id, at, actor, ip, action, detail (pruned after 180 days) |
 | password_requests | id, user_id (cascade), created_at, done_at (null = pending), outcome (`reset`/`dismissed`); pruned after 180 days |
 | settings | key (PK), value (`admin_2fa`, `last_prune`) |

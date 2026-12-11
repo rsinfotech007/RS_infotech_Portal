@@ -1,4 +1,4 @@
 {% extends "base.html" %}{% block title %}My apps{% endblock %}
 {% block body %}<h1>Your applications</h1>
 {% if items %}<div class="grid">{% for a in items %}<a class="tile" href="/{{ a.slug }}/">{{ a.name }}</a>{% endfor %}</div>
-{% else %}<div class="card"><p>No applications have been set up for your company yet. Please contact RS Infotech.</p></div>{% endif %}{% endblock %}
+{% else %}<div class="card"><p>No applications have been given to you yet. Please contact RS Infotech.</p></div>{% endif %}{% endblock %}

@@ -17,6 +17,13 @@ company_apps = Table(
 )
 
 
+user_apps = Table(
+    "user_apps", Base.metadata,
+    Column("user_id", ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
+    Column("app_id", ForeignKey("apps.id", ondelete="CASCADE"), primary_key=True),
+)  # which of the company's apps this person may open
+
+
 class App(Base):
     __tablename__ = "apps"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -48,7 +55,17 @@ class Company(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(120), unique=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    gst_number: Mapped[str] = mapped_column(String(15), default="")
+    address1: Mapped[str] = mapped_column(String(150), default="")
+    address2: Mapped[str] = mapped_column(String(150), default="")
+    city: Mapped[str] = mapped_column(String(80), default="")
+    state: Mapped[str] = mapped_column(String(60), default="")
+    country: Mapped[str] = mapped_column(String(60), default="")
     apps: Mapped[list[App]] = relationship(secondary=company_apps, order_by=App.name)
+
+    @property
+    def full_address(self):
+        return ", ".join(p for p in (self.address1, self.address2, self.city, self.state, self.country) if p)
 
 
 class User(Base):
@@ -68,6 +85,7 @@ class User(Base):
     session_version: Mapped[int] = mapped_column(default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     company: Mapped[Company | None] = relationship()
+    apps: Mapped[list[App]] = relationship(secondary=user_apps, order_by=App.name)
 
 
 class AuditLog(Base):
