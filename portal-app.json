@@ -1,0 +1,2 @@
+{"name": "Worker Onboarding Digitizer", "slug": "worker-digitizer", "entry": "worker_digitizer_app:application",
+ "requirements": "requirements.txt", "db_prefix": "worker_digitizer_"}

@@ -1,0 +1,10 @@
+numpy
+pillow
+rapidfuzz
+python-stdnum
+zxing-cpp
+opencv-python-headless==4.10.0.84
+rapidocr==3.10.1
+onnxruntime
+fpdf2
+uharfbuzz
