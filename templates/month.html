@@ -10,13 +10,26 @@
     {% for value, text in months %}<option value="{{ value }}"{% if value == month %} selected{% endif %}>{{ text }}</option>{% endfor %}
   </select>
 </form>
+{% if saved %}<p class="notice ok" role="status">Saved.</p>{% endif %}
+<form class="card" method="post" action="{{ url_for('register_read', worker_id=w.id) }}" enctype="multipart/form-data"
+      data-wait="Reading the register. This can take a minute.">
+  <h2>Fill this month from the register</h2>
+  <p>Photograph the worker's page for the month chosen above. You check every time before anything is saved.</p>
+  <input type="hidden" name="month" value="{{ month }}">
+  <div class="grid">
+    <div><label for="shot">Take a photo</label><input id="shot" type="file" name="photo" accept="image/*" capture="environment"></div>
+    <div><label for="pick">Or choose a picture</label><input id="pick" type="file" name="photo" accept="image/jpeg,image/png,image/webp"></div>
+  </div>
+  <p class="row"><button class="primary">Read the register</button>
+    <a class="btn" href="{{ url_for('register_edit', worker_id=w.id, month=month) }}">Edit this month by hand</a></p>
+</form>
 <div class="tablewrap">
 <table>
-  <thead><tr><th>Date</th><th>Day</th><th>State</th><th>In</th><th>Out</th><th>Hours</th><th>Overtime</th></tr></thead>
+  <thead><tr><th>Date</th><th>Day</th><th>State</th><th>In</th><th>Out</th><th>In 2</th><th>Out 2</th><th>Hours</th><th>Overtime</th></tr></thead>
   <tbody>
   {% for d in rows %}
   <tr><td>{{ d.day.strftime("%d/%m/%Y") }}</td><td>{{ d.day.strftime("%a") }}</td><td>{{ "Sunday" if d.type == "Holiday" and d.day.weekday() == 6 else d.type }}</td>
-    <td>{{ d["in"].strftime("%H:%M") if d["in"] else "" }}</td><td>{{ d.out.strftime("%H:%M") if d.out else "" }}</td>
+    {% for k in ("in", "out", "in2", "out2") %}<td>{{ d[k].strftime("%H:%M") if d[k] else "" }}</td>{% endfor %}
     <td>{{ d.note }}</td><td>{{ d.over }}</td></tr>
   {% endfor %}
   </tbody>

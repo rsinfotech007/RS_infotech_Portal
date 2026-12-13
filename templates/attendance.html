@@ -14,7 +14,7 @@
 {% else %}
 <div class="tablewrap">
 <table class="cards">
-  <thead><tr><th>No.</th><th>Worker</th><th>Date</th><th>Day</th><th>State</th><th>In / Out</th><th>Hours</th></tr></thead>
+  <thead><tr><th>No.</th><th>Worker</th><th>Date</th><th>Day</th><th>State</th><th>In / Out</th><th>Hours</th><th>Shift</th></tr></thead>
   <tbody>
   {% for w in rows %}
   <tr>
@@ -31,15 +31,21 @@
       </form>
     </td>
     <td data-label="In / Out">
-      {% macro tap(action, text, cls="") %}
+      {% macro tap(action, text, cls="", shift=1) %}
       <form method="post" action="{{ url_for('attendance_tap', worker_id=w.id, action=action) }}">
         <input type="hidden" name="client" value="{{ client or '' }}"><input type="hidden" name="page" value="{{ page }}">
-        <button class="{{ cls }}">{{ text }}</button></form>
+        <input type="hidden" name="shift" value="{{ shift }}"><button class="{{ cls }}">{{ text }}</button></form>
       {% endmacro %}
-      {% if w.t_in and w.t_out %}{{ w.t_in.strftime("%H:%M") }} - {{ w.t_out.strftime("%H:%M") }}
-      {% elif w.t_in %}<span class="hint">In at {{ w.t_in.strftime("%H:%M") }}</span>{{ tap("out", "Out") }}
-      {% elif w.type == "Holiday" %}<span class="hint">Holiday. Set the state to Working to record hours.</span>
-      {% else %}{{ tap("in", "In", "primary") }}{% endif %}
+      {% if w.night %}<span class="hint">Night shift from yesterday, In at {{ w.night[1].strftime("%H:%M") }}</span>{{ tap("lastout", "Out (yesterday's shift)") }}{% endif %}
+      {% if w.type == "Holiday" and not w.t_in %}<span class="hint">Holiday. Set the state to Working to record hours.</span>{% else %}
+      {% for n, t_in, t_out in [(1, w.t_in, w.t_out), (2, w.t_in2, w.t_out2)] %}{% if n <= w.shifts %}
+        {% if w.shifts == 2 %}<span class="hint">Shift {{ n }}:</span>{% endif %}
+        {% if t_in and t_out %}<span>{{ t_in.strftime("%H:%M") }} - {{ t_out.strftime("%H:%M") }}</span>
+        {% elif t_in %}<span class="hint">In at {{ t_in.strftime("%H:%M") }}</span>{{ tap("out", "Out", "", n) }}
+        {% elif n == 1 %}{{ tap("in", "In", "primary", n) }}
+        {% elif w.t_out %}{{ tap("in", "In (shift 2)", "primary", n) }}
+        {% else %}<span class="hint">after shift 1</span>{% endif %}
+      {% endif %}{% endfor %}{% endif %}
     </td>
     <td data-label="Hours">
       {% if w.hours %}{{ w.hours }}{% if w.type == "Holiday" %} <span class="hint">not counted</span>{% endif %}
@@ -47,6 +53,14 @@
       {% if w.t_in %}<form method="post" action="{{ url_for('attendance_tap', worker_id=w.id, action='clear') }}">
         <input type="hidden" name="client" value="{{ client or '' }}"><input type="hidden" name="page" value="{{ page }}">
         <button class="link" data-confirm="Clear today's In and Out for {{ w.name }}?">Clear</button></form>{% endif %}
+    </td>
+    <td data-label="Shift">
+      <form method="post" action="{{ url_for('attendance_tap', worker_id=w.id, action='shifts') }}">
+        <input type="hidden" name="client" value="{{ client or '' }}"><input type="hidden" name="page" value="{{ page }}">
+        <select name="shifts" aria-label="Shifts today for {{ w.name }}" data-autosubmit>
+          {% for n in (1, 2) %}<option{% if n == w.shifts %} selected{% endif %}>{{ n }}</option>{% endfor %}
+        </select>
+      </form>
     </td>
   </tr>
   {% endfor %}

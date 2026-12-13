@@ -6,15 +6,15 @@ Rules:
 - A day is Working or Holiday. Sundays default to Holiday; anyone can set a Sunday to Working.
 - Hours are counted only on Working days. Overtime is the hours above the usual hours per day, per day.
 - Hourly pay = monthly salary / (days to divide by x usual hours per day). The user enters all three.
-- shortcut: one In and one Out per calendar day, so a night shift that ends after midnight is not supported;
-  its Out would have to be recorded as a new day. Upgrade when a company runs night shifts.
+- A day has one shift, or two. A time that is earlier than the one before it is on the next morning, so a night
+  shift belongs to the day it started on. Both shifts count towards the day's hours.
 
 Every database function takes company_id (the portal company) and never touches another company's rows.
 The caller must already have checked that worker_id belongs to that company.
 """
 import calendar
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from sqlalchemy.exc import IntegrityError
 from .db import Attendance, FieldValue, PaySetting, worker_records
 
@@ -36,6 +36,39 @@ def hours_between(t_in, t_out):
     if t_in is None or t_out is None or t_out < t_in:
         return None
     return round((t_out - t_in).total_seconds() / 3600, 2)
+
+
+def parse_clock(text):
+    """'0820', '8:20' or '20.00' -> time; None when it is not a time of day."""
+    m = re.fullmatch(r"\s*(\d{1,2})[:.]?(\d{2})\s*", text or "")
+    return time(int(m[1]), int(m[2])) if m and int(m[1]) < 24 and int(m[2]) < 60 else None
+
+
+def place_times(day, in1, out1, in2, out2):
+    """Typed times -> (datetimes [in1, out1, in2, out2], error). Times past midnight move to the next day."""
+    texts = [(x or "").strip() for x in (in1, out1, in2, out2)]
+    for x in texts:
+        if x and parse_clock(x) is None:
+            return None, f"'{x[:10]}' is not a time. Write it like 0820 or 20:00."
+    if (texts[1] and not texts[0]) or (texts[3] and not texts[2]):
+        return None, "There is an Out time without an In time."
+    a, b, c, d = (datetime.combine(day, parse_clock(x)) if x else None for x in texts)
+    next_day = timedelta(days=1)
+    if b and b < a:
+        b += next_day
+    if c and a and c < a:
+        c += next_day
+    if c and b and c < b:
+        return None, "The second shift starts before the first one ends."
+    if d and d < c:
+        d += next_day
+    return [a, b, c, d], None
+
+
+def day_hours(*times):
+    """Total of the finished shifts in (in1, out1, in2, out2); None when neither is finished."""
+    done = [h for h in (hours_between(times[0], times[1]), hours_between(times[2], times[3])) if h is not None]
+    return round(sum(done), 2) if done else None
 
 
 def parse_amount(text):
@@ -103,26 +136,51 @@ def day_type_of(row, day):
     return (row.day_type if row is not None and row.day_type else None) or default_day_type(day)
 
 
-def mark_in(s, company_id, worker_id, now):
-    """In is recorded once per day; a second tap changes nothing."""
+def _names(shift):
+    return ("in2_time", "out2_time") if shift == 2 else ("in_time", "out_time")
+
+
+def mark_in(s, company_id, worker_id, now, shift=1):
+    """In is recorded once per shift; a second tap changes nothing. Shift 2 opens after shift 1 is finished."""
     r = _row(s, company_id, worker_id, now.date())
-    if r.in_time is None and day_type_of(r, now.date()) == "Working":
-        r.in_time = now
+    start = _names(shift)[0]
+    ready = shift == 1 or (r.shifts == 2 and r.out_time is not None and now >= r.out_time)
+    if ready and getattr(r, start) is None and day_type_of(r, now.date()) == "Working":
+        setattr(r, start, now)
     s.commit()
 
 
-def mark_out(s, company_id, worker_id, now):
-    """Out needs an In first and is recorded once."""
-    r = _row(s, company_id, worker_id, now.date())
-    if r.in_time is not None and r.out_time is None and now >= r.in_time:
-        r.out_time = now
+def mark_out(s, company_id, worker_id, now, shift=1, day=None):
+    """Out needs an In first and is recorded once. day: the date the shift started, for a night shift."""
+    r = _row(s, company_id, worker_id, day or now.date())
+    start, end = _names(shift)
+    if getattr(r, start) is not None and getattr(r, end) is None and now >= getattr(r, start):
+        setattr(r, end, now)
+    s.commit()
+
+
+def open_night_shift(s, company_id, worker_id, now):
+    """(shift, in time) of a shift begun yesterday and not yet closed, within the last 20 hours; else None."""
+    r = get_day(s, company_id, worker_id, now.date() - timedelta(days=1))
+    for shift in (2, 1):
+        start, end = _names(shift)
+        began = getattr(r, start) if r is not None else None
+        if began is not None and getattr(r, end) is None and now - began < timedelta(hours=20):
+            return shift, began
+    return None
+
+
+def set_shifts(s, company_id, worker_id, day, count):
+    r = _row(s, company_id, worker_id, day)
+    if count == 2 or (count == 1 and r.in2_time is None):   # never hide a recorded second shift
+        r.shifts = count
     s.commit()
 
 
 def clear_taps(s, company_id, worker_id, day):
     r = get_day(s, company_id, worker_id, day)
     if r is not None:
-        r.in_time = r.out_time = None
+        r.in_time = r.out_time = r.in2_time = r.out2_time = r.shifts = None
         s.commit()
 
 
@@ -136,7 +194,7 @@ def set_day_type(s, company_id, worker_id, day, value):
 
 
 def month_days(s, company_id, worker_id, year, month):
-    """One dict per calendar day of the month: day, type, in_time, out_time, hours."""
+    """One dict per calendar day: day, type, shifts, in, out, in2, out2, hours (both shifts together)."""
     last = calendar.monthrange(year, month)[1]
     rows = {r.day: r for r in s.query(Attendance).filter(
         Attendance.company_id == company_id, Attendance.worker_id == worker_id,
@@ -145,9 +203,29 @@ def month_days(s, company_id, worker_id, year, month):
     for n in range(1, last + 1):
         d = date(year, month, n)
         r = rows.get(d)
-        t_in, t_out = (r.in_time, r.out_time) if r else (None, None)
-        out.append({"day": d, "type": day_type_of(r, d), "in": t_in, "out": t_out, "hours": hours_between(t_in, t_out)})
+        times = (r.in_time, r.out_time, r.in2_time, r.out2_time) if r else (None,) * 4
+        out.append({"day": d, "type": day_type_of(r, d), "shifts": 2 if times[2] or (r and r.shifts == 2) else 1,
+                    "in": times[0], "out": times[1], "in2": times[2], "out2": times[3], "hours": day_hours(*times)})
     return out
+
+
+def save_month(s, company_id, worker_id, days):
+    """days: [(date, day type, shifts, [in1, out1, in2, out2])]. All or nothing: one commit at the end.
+    A day with nothing to record gets no row."""
+    existing = {r.day: r for r in s.query(Attendance).filter(
+        Attendance.company_id == company_id, Attendance.worker_id == worker_id,
+        Attendance.day.in_([d[0] for d in days]))}
+    for day, kind, shifts, times in days:
+        override = None if kind == default_day_type(day) else kind
+        r = existing.get(day)
+        if r is None:
+            if override is None and shifts == 1 and not any(times):
+                continue
+            r = Attendance(company_id=company_id, worker_id=worker_id, day=day)
+            s.add(r)
+        r.day_type, r.shifts = override, shifts
+        r.in_time, r.out_time, r.in2_time, r.out2_time = times
+    s.commit()
 
 
 # ---------- per-worker settings ----------

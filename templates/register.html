@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% from "_ui.html" import status %}
+{% block title %}Check {{ title }}{% endblock %}
+{% block body %}
+<p><a href="{{ url_for('attendance_month', worker_id=w.id, month=month) }}">Back to the month without saving</a></p>
+<h1>Check {{ title }}: {{ w["values"].get("name") or "Worker #%d" % w.id }}</h1>
+<p>Nothing is saved until you press <strong>Save month</strong>. Write times like 0820 or 20:00. An Out time earlier
+  than its In time counts as the next morning. Set State to Working to pay the hours of a Sunday or holiday.</p>
+{% for note in notes %}<p class="notice bad" role="alert">{{ note }}{% if errors and loop.first %} {% for n in errors %}<a href="#day{{ n }}">Day {{ n }}</a> {% endfor %}{% endif %}</p>{% endfor %}
+{% if header %}<p>Top of the page you photographed. Check that it is this worker:</p><img class="ink wide" src="{{ header }}" alt="Name at the top of the register page">{% endif %}
+
+<form method="post" action="{{ url_for('register_save', worker_id=w.id) }}" novalidate>
+  <input type="hidden" name="month" value="{{ month }}">
+  <input type="hidden" name="header" value="{{ header }}">
+  {% for r in rows %}
+  {% set n = r.day.day %}
+  <fieldset class="card day" id="day{{ n }}">
+    <legend>{{ r.day.strftime("%d/%m/%Y") }}, {{ r.day.strftime("%A") }}{% if r.check %} {{ status("needs_confirmation") }}{% endif %}</legend>
+    <input type="hidden" name="check_{{ n }}" value="{{ r.check|join(',') }}">
+    {% if r.image %}<img class="ink" loading="lazy" src="{{ r.image }}" alt="Register row for day {{ n }}"><input type="hidden" name="image_{{ n }}" value="{{ r.image }}">{% endif %}
+    <div class="dayfields">
+      <div><label for="state_{{ n }}">State</label>
+        <select id="state_{{ n }}" name="state_{{ n }}">{% for t in day_types %}<option{% if t == r.state %} selected{% endif %}>{{ t }}</option>{% endfor %}</select></div>
+      <div><label for="shifts_{{ n }}">Shifts</label>
+        <select id="shifts_{{ n }}" name="shifts_{{ n }}" data-shifts>{% for s in (1, 2) %}<option{% if s == r.shifts %} selected{% endif %}>{{ s }}</option>{% endfor %}</select></div>
+      {% for key, text in [("in", "In"), ("out", "Out"), ("in2", "In (shift 2)"), ("out2", "Out (shift 2)")] %}
+      <div{% if key in ("in2", "out2") %} data-second{% if r.shifts == 1 %} hidden{% endif %}{% endif %}>
+        <label for="{{ key }}_{{ n }}">{{ text }}{% if key in r.check %} <span class="req">check</span>{% endif %}</label>
+        <input id="{{ key }}_{{ n }}" name="{{ key }}_{{ n }}" value="{{ r[key] }}" maxlength="5" inputmode="numeric" autocomplete="off"{% if key in r.check %} class="doubt"{% endif %}{% if errors.get(n) %} aria-invalid="true"{% endif %}></div>
+      {% endfor %}
+    </div>
+    <p class="hint" data-hours aria-live="polite"></p>
+    {% if errors.get(n) %}<p class="error">{{ errors[n] }}</p>{% endif %}
+    {% for line in r.was %}<p class="hint">{{ line }}</p>{% endfor %}
+    {% if r.holiday %}<p class="hint">The register says Holiday.</p>{% endif %}
+  </fieldset>
+  {% endfor %}
+  {% if rows|selectattr("check")|first %}<label class="check"><input type="checkbox" name="checked" value="1"> I have compared the highlighted times with the register</label>{% endif %}
+  <p><button class="primary wide">Save month</button></p>
+</form>
+{% endblock %}

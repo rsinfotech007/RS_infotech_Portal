@@ -35,3 +35,25 @@ def form():
         d.line([(370, y), (1200, y)], fill="black", width=2)
         d.text((390, y - 48), f"value number {i + 1}", fill=(20, 40, 160), font=font)
     return _png(im)
+
+
+def register(month=11, year=2026):
+    """A made-up register page: one ruled row per day with date, In, Out; day 3 runs past midnight and has no
+    second shift, day 5 has one, day 8 is blank."""
+    im = Image.new("RGB", (1125, 2000), "white")
+    d = ImageDraw.Draw(im)
+    font = ImageFont.load_default(size=32)
+    d.text((420, 150), "Test Worker (Store)", fill="black", font=font)
+    for day in range(1, 31):
+        y = 280 + (day - 1) * 52
+        d.line([(60, y + 44), (1080, y + 44)], fill=(150, 150, 150), width=1)
+        d.text((100, y), f"{day:02d}/{month:02d}/{year % 100}", fill=(20, 30, 90), font=font)
+        if day == 8:
+            d.text((430, y), "-", fill="black", font=font)
+            d.text((560, y), "-", fill="black", font=font)
+            continue
+        d.text((390, y), "0820", fill=(20, 30, 90), font=font)
+        d.text((530, y), "0130" if day == 3 else "1730", fill=(20, 30, 90), font=font)
+        if day == 5:
+            d.text((670, y), "1930 To 0500", fill=(20, 30, 90), font=font)
+    return _png(im)

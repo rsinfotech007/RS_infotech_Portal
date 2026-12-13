@@ -33,7 +33,7 @@ h2.head + .card, h2.head + .tablewrap { margin-top: 0; border-radius: 0 0 10px 1
 
 .card { background: var(--card); border: 1px solid var(--edge); border-radius: 10px; box-shadow: 0 2px 8px rgba(0, 0, 0, .05); padding: 1.25rem; margin: 1rem 0; min-width: 0; }
 fieldset.card legend { float: left; width: 100%; }
-fieldset.card legend + * { clear: both; }
+fieldset.card legend ~ * { clear: both; }
 fieldset.inline { border: 0; padding: 0; margin: .75rem 0 0; display: flex; flex-wrap: wrap; gap: 0 1.25rem; }
 fieldset.inline legend { font-size: 1rem; margin: 0; }
 fieldset:disabled input, fieldset:disabled button { opacity: .55; }   /* never dim the text: it must stay readable */
@@ -61,6 +61,12 @@ button.link { border: 0; background: none; text-decoration: underline; padding: 
 button:disabled { opacity: .6; cursor: progress; }
 .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 form.inline { display: inline-block; }
+fieldset.day { padding: .75rem 1rem; margin: .6rem 0; }
+fieldset.day legend { font-size: 1rem; }
+.dayfields { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); gap: 0 .75rem; }
+.ink.wide { max-height: none; width: 100%; max-width: 700px; }
+input.doubt { border: 3px dashed var(--accent) !important; }
+td form { margin: .15rem 0; }
 .datefield { display: flex; gap: .5rem; align-items: center; }
 .datefield input { flex: 1; min-width: 0; }
 

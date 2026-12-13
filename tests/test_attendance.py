@@ -128,3 +128,35 @@ def test_saving_salary_pf_and_esic_creates_missing_rows(engine):
     assert A.get_pay_setting(s, 1, wid) == (9.0, 2.0)
     assert A.get_pay_setting(s, 1, wid + 1) == (8.0, 1.0)     # defaults
     s.close()
+
+
+# ---------- two shifts and nights ----------
+def test_times_past_midnight_belong_to_the_day_they_started():
+    day = date(2026, 11, 2)
+    times, error = A.place_times(day, "0820", "0130", "", "")
+    assert not error and A.day_hours(*times) == 17.17
+    times, error = A.place_times(day, "08:20", "17:30", "1930", "0500")
+    assert times[3] == datetime(2026, 11, 3, 5, 0) and A.day_hours(*times) == 18.67
+    assert "not a time" in A.place_times(day, "2500", "", "", "")[1]
+    assert "without an In" in A.place_times(day, "", "1730", "", "")[1]
+    assert "before the first one ends" in A.place_times(day, "0820", "0500", "1730", "1930")[1]
+    assert A.day_hours(None, None, None, None) is None
+
+
+def test_second_shift_taps_and_a_night_out_the_next_morning(engine):
+    wid = add_worker(engine)
+    s = db.session(engine)
+    A.mark_in(s, 1, wid, WED, 2)                               # shift 2 is not open yet
+    assert A.get_day(s, 1, wid, WED.date()).in2_time is None
+    A.mark_in(s, 1, wid, WED)
+    A.mark_out(s, 1, wid, datetime(2026, 12, 9, 17, 30))
+    A.set_shifts(s, 1, wid, WED.date(), 2)
+    A.mark_in(s, 1, wid, datetime(2026, 12, 9, 19, 30), 2)
+    morning = datetime(2026, 12, 10, 5, 0)
+    assert A.open_night_shift(s, 1, wid, morning) == (2, datetime(2026, 12, 9, 19, 30))
+    A.mark_out(s, 1, wid, morning, 2, date(2026, 12, 9))
+    A.set_shifts(s, 1, wid, WED.date(), 1)                     # a recorded second shift is never hidden
+    day = A.month_days(s, 1, wid, 2026, 12)[8]
+    assert day["shifts"] == 2 and day["hours"] == 17.0 and day["out2"] == morning
+    assert A.open_night_shift(s, 1, wid, morning) is None
+    s.close()

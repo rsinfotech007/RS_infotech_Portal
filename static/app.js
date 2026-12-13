@@ -92,6 +92,34 @@
     });
   });
 
+  // Register table: choosing 2 shifts opens the second In and Out for that day.
+  all("[data-shifts]").forEach(function (select) {
+    select.addEventListener("change", function () {
+      Array.prototype.forEach.call(select.closest("fieldset").querySelectorAll("[data-second]"), function (el) {
+        el.hidden = select.value !== "2";
+      });
+    });
+  });
+
+  // Register table: show each day's hours, so a misread time (a 23-hour day) stands out.
+  all("fieldset.day").forEach(function (box) {
+    function minutes(key) {
+      var m = /^\s*(\d{1,2})[:.]?(\d{2})\s*$/.exec(box.querySelector("[name^='" + key + "_']").value);
+      return m && +m[1] < 24 && +m[2] < 60 ? m[1] * 60 + +m[2] : null;
+    }
+    function span(a, b) { return a === null || b === null ? 0 : (b - a + 1440) % 1440; }
+    function show() {
+      var total = span(minutes("in"), minutes("out"));
+      if (box.querySelector("[data-shifts]").value === "2") total += span(minutes("in2"), minutes("out2"));
+      var text = total ? "Hours this day: " + Math.floor(total / 60) + "h " + ("0" + (total % 60)).slice(-2) + "m" : "";
+      if (total > 16 * 60) text += " - very long, please check";
+      box.querySelector("[data-hours]").textContent = text;
+    }
+    box.addEventListener("input", show);
+    box.addEventListener("change", show);
+    show();
+  });
+
   // Worker page: Today fills the last day, and any date up to today means the worker has left.
   var endDate = document.getElementById("end_date"), remarkBox = document.getElementById("remark");
   if (endDate && remarkBox) {

@@ -17,7 +17,14 @@ API, no cloud OCR, no outside network call.
   Aadhaar numbers are masked unless you ask to see them.
 - **Attendance**: In / Out / Clear for today, Working or Holiday (Sundays start as Holiday), and a month view per
   worker with overtime pay. Pay per hour = salary / (days x usual hours); overtime pay = overtime hours x pay per
-  hour x rate. Times are India time. One In and one Out per day, so night shifts past midnight are not supported.
+  hour x rate. Times are India time.
+- **Two shifts and nights**: each day holds one or two shifts. A time earlier than the one before it is on the
+  next morning, so a night shift counts on the day it started. Sunday and holiday hours are paid only when the
+  day is set to Working.
+- **Attendance register photo** (on a worker's month page): photograph that worker's page for the chosen month.
+  The app fills a table of the month with each row's picture beside it; nothing is saved until you press Save
+  month. Handwritten times are often misread (about two in three were exact on three sample pages), so compare
+  the highlighted ones. "Edit this month by hand" opens the same table without a photo.
 - **Accuracy**: how often automatic values were accepted unchanged. The log holds no personal values.
 
 ## What the field labels mean

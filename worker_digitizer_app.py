@@ -49,7 +49,7 @@ class _Request(Request):
 
 app = Flask(__name__)
 app.request_class = _Request
-app.config.update(MAX_CONTENT_LENGTH=20 * 1024 * 1024, MAX_FORM_MEMORY_SIZE=2 * 1024 * 1024,
+app.config.update(MAX_CONTENT_LENGTH=20 * 1024 * 1024, MAX_FORM_MEMORY_SIZE=4 * 1024 * 1024,   # row pictures
                   TMP_DIR=Path(__file__).resolve().parent / "tmp" / "worker_digitizer")
 application = app
 
@@ -642,25 +642,35 @@ def attendance():
     client = request.args.get("client", type=int)
     shown, page, pages = paged(A.roster(g.db, g.cid, client, day))
     rows = []
+    now = A.now_ist()
     for w in shown:
         r = A.get_day(g.db, g.cid, w["id"], day)
-        t_in, t_out = (r.in_time, r.out_time) if r else (None, None)
-        hours = A.hours_between(t_in, t_out)
-        rows.append(dict(w, type=A.day_type_of(r, day), t_in=t_in, t_out=t_out,
+        times = (r.in_time, r.out_time, r.in2_time, r.out2_time) if r else (None,) * 4
+        hours = A.day_hours(*times)
+        rows.append(dict(w, type=A.day_type_of(r, day), t_in=times[0], t_out=times[1], t_in2=times[2],
+                         t_out2=times[3], shifts=2 if times[2] or (r and r.shifts == 2) else 1,
+                         night=A.open_night_shift(g.db, g.cid, w["id"], now),
                          hours=None if hours is None else A.show_hours(hours)))
     return render_template("attendance.html", tab="attendance", rows=rows, today=day, client=client, page=page,
                            pages=pages, companies=active_companies(), day_types=A.DAY_TYPES,
                            first=(page - 1) * PER_PAGE + 1)
 
 
-@app.post("/attendance/<int:worker_id>/<any(in, out, clear, state):action>")
+@app.post("/attendance/<int:worker_id>/<any(in, out, clear, state, shifts, lastout):action>")
 def attendance_tap(worker_id, action):
     own_worker(worker_id)
     now = A.now_ist()
+    shift = 2 if request.form.get("shift") == "2" else 1
     if action == "in":
-        A.mark_in(g.db, g.cid, worker_id, now)
+        A.mark_in(g.db, g.cid, worker_id, now, shift)
     elif action == "out":
-        A.mark_out(g.db, g.cid, worker_id, now)
+        A.mark_out(g.db, g.cid, worker_id, now, shift)
+    elif action == "lastout":   # a night shift that began yesterday
+        night = A.open_night_shift(g.db, g.cid, worker_id, now)
+        if night:
+            A.mark_out(g.db, g.cid, worker_id, now, night[0], night[1].date())
+    elif action == "shifts":
+        A.set_shifts(g.db, g.cid, worker_id, now.date(), to_int(request.form.get("shifts")))
     elif action == "clear":
         A.clear_taps(g.db, g.cid, worker_id, now.date())
     else:
@@ -693,7 +703,8 @@ def attendance_month(worker_id):
     wanted = request.values.get("month", "")
     year, month = next((m for m in months if f"{m[0]}-{m[1]:02d}" == wanted), months[0])
     days = A.month_days(g.db, g.cid, worker_id, year, month)
-    working = sum(1 for d in days if d["type"] == "Working")
+    # a Sunday switched to Working is paid, but it is not one of the days the monthly salary is divided by
+    working = sum(1 for d in days if d["type"] == "Working" and d["day"].weekday() != 6)
     saved_hours, saved_rate = A.get_pay_setting(g.db, g.cid, worker_id)
     salary_text = request.form.get("salary", record["values"].get("current_salary", "")).strip()[:MAX_VALUE]
     divide = number(request.form.get("days"), float(working), 366)
@@ -716,7 +727,7 @@ def attendance_month(worker_id):
             over = A.show_hours(max(0.0, h - hours_per_day))
         elif h:
             over = "not counted"
-        if h is None and d["in"] and not d["out"]:
+        if (d["in"] and not d["out"]) or (d["in2"] and not d["out2"]):
             note = "Out not recorded" if d["day"] < day else "In progress"
         else:
             note = A.show_hours(h) if h is not None else ""
@@ -725,7 +736,123 @@ def attendance_month(worker_id):
         "month.html", tab="attendance", w=record, rows=rows, pay=pay, salary_text=salary_text, salary=salary,
         divide=divide, hours_per_day=hours_per_day, rate=rate, month=f"{year}-{month:02d}", show=A.show_hours,
         months=[(f"{y}-{m:02d}", f"{calendar.month_name[m]} {y}") for y, m in months], message=message,
-        error=error), 422 if error else 200
+        error=error, saved=request.args.get("saved")), 422 if error else 200
+
+
+# ---------- register photo -> review table -> save ----------
+def hhmm(value):
+    return value.strftime("%H:%M") if value else ""
+
+
+def register_page(record, year, month, rows, header="", notes=(), errors=None, status=200):
+    return render_template("register.html", tab="attendance", w=record, rows=rows, header=header, notes=notes,
+                           errors=errors or {}, month=f"{year}-{month:02d}", day_types=A.DAY_TYPES,
+                           title=f"{calendar.month_name[month]} {year}"), status
+
+
+def chosen_month():
+    months = months_back(today())
+    wanted = request.values.get("month", "")
+    return next((m for m in months if f"{m[0]}-{m[1]:02d}" == wanted), months[0])
+
+
+def review_rows(days, read):
+    """The table's rows: what is saved, with whatever the photo shows laid over it."""
+    rows = []
+    for n, d in enumerate(days, 1):
+        saved = {"in": hhmm(d["in"]), "out": hhmm(d["out"]), "in2": hhmm(d["in2"]), "out2": hhmm(d["out2"])}
+        row = dict(saved, day=d["day"], state=d["type"], shifts=d["shifts"], check=[], image="", was=[], holiday=False)
+        photo = read["days"].get(n) if read else None
+        if photo:
+            row.update(image=photo["image"], check=photo["check"], holiday=photo["holiday"])
+            for key in saved:
+                if photo[key]:
+                    row[key] = f"{photo[key][:2]}:{photo[key][2:]}"
+                    if saved[key] and saved[key] != row[key]:
+                        row["was"].append(f"{key.replace('2', ' (shift 2)').title()} was saved as {saved[key]}")
+            if row["in2"]:
+                row["shifts"] = 2
+            if photo["holiday"] and not saved["in"]:
+                row["state"] = "Holiday"
+        rows.append(row)
+    return rows
+
+
+@app.get("/attendance/<int:worker_id>/register")
+def register_edit(worker_id):
+    record = own_worker(worker_id)
+    year, month = chosen_month()
+    days = A.month_days(g.db, g.cid, worker_id, year, month)
+    return register_page(record, year, month, review_rows(days, None))
+
+
+@app.post("/attendance/<int:worker_id>/register")
+def register_read(worker_id):
+    record = own_worker(worker_id)
+    year, month = chosen_month()
+    days = A.month_days(g.db, g.cid, worker_id, year, month)
+    files = [f for f in request.files.getlist("photo") if f.filename]
+    problem = None
+    if not files:
+        problem = "Choose or take a photo of the register page first."
+    elif not ocr_lock.acquire(blocking=False):
+        problem = BUSY
+    else:
+        try:
+            from wd_core import register
+            import cv2
+            import numpy as np
+            try:
+                picture = drafts.jpeg(files[0].stream)
+            except ValueError:
+                picture = None
+            found = register.read(cv2.imdecode(np.frombuffer(picture, np.uint8), cv2.IMREAD_COLOR), year, month) \
+                if picture else None
+        finally:
+            ocr_lock.release()
+        if found is None:
+            problem = ("The rows could not be read from that picture. Photograph the whole page from straight "
+                       "above in good light, or enter the times by hand below.")
+    if problem:
+        return register_page(record, year, month, review_rows(days, None), notes=[problem], status=422)
+    notes = [found["warning"]] if found["warning"] else []
+    return register_page(record, year, month, review_rows(days, found), found["header"], notes)
+
+
+@app.post("/attendance/<int:worker_id>/register/save")
+def register_save(worker_id):
+    record = own_worker(worker_id)
+    year, month = chosen_month()
+    if request.form.get("month") != f"{year}-{month:02d}":
+        abort(404)   # never write one month's table into another
+    form = request.form
+    entries, rows, errors = [], [], {}
+    for d in A.month_days(g.db, g.cid, worker_id, year, month):
+        n = d["day"].day
+        if f"state_{n}" not in form:   # a day the form did not send is left alone
+            continue
+        state = form[f"state_{n}"] if form[f"state_{n}"] in A.DAY_TYPES else d["type"]
+        shifts = 2 if form.get(f"shifts_{n}") == "2" else 1
+        typed = {k: form.get(f"{k}_{n}", "").strip()[:8] for k in ("in", "out", "in2", "out2")}
+        if shifts == 1:
+            typed["in2"] = typed["out2"] = ""
+        times, error = A.place_times(d["day"], typed["in"], typed["out"], typed["in2"], typed["out2"])
+        if error:
+            errors[n] = error
+        image = form.get(f"image_{n}", "")
+        doubts = [k for k in form.get(f"check_{n}", "").split(",") if k in typed]   # keep the highlights on a retry
+        rows.append(dict(typed, day=d["day"], state=state, shifts=shifts, check=doubts, was=[], holiday=False,
+                         image=image if image.startswith("data:image/jpeg;base64,") else ""))
+        entries.append((d["day"], state, shifts, times))
+    unconfirmed = any(r["check"] for r in rows) and not form.get("checked")
+    if errors or unconfirmed:
+        header = form.get("header", "")
+        note = "Nothing was saved yet. Fix the days marked below." if errors else \
+            "Nothing was saved yet. Compare the highlighted times with the register, then tick the box above Save month."
+        return register_page(record, year, month, rows, header if header.startswith("data:image/jpeg;base64,") else "",
+                             [note], errors, 422)
+    A.save_month(g.db, g.cid, worker_id, entries)
+    return redirect(url_for("attendance_month", worker_id=worker_id, month=f"{year}-{month:02d}", saved=1), 303)
 
 
 # ---------- accuracy ----------

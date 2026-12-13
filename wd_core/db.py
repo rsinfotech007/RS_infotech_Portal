@@ -105,6 +105,9 @@ class Attendance(Base):
     day_type = Column(String(10), nullable=True)
     in_time = Column(DateTime, nullable=True)
     out_time = Column(DateTime, nullable=True)
+    shifts = Column(Integer, nullable=True)          # NULL means one shift
+    in2_time = Column(DateTime, nullable=True)
+    out2_time = Column(DateTime, nullable=True)
 
 
 class PaySetting(Base):
@@ -130,16 +133,25 @@ _ready = weakref.WeakSet()
 _lock = threading.Lock()
 
 
+# columns added after a table's first release: create_all never adds them to an existing table
+NEW_COLUMNS = {
+    ClientCompany.__tablename__: {"gst_number": "VARCHAR(20) NOT NULL DEFAULT ''"},
+    Attendance.__tablename__: {"shifts": "INTEGER NULL", "in2_time": "DATETIME NULL", "out2_time": "DATETIME NULL"},
+}
+
+
 def _add_new_columns(engine):
-    """create_all never adds a column to a table that already exists, so do it here for ones added later."""
-    table = ClientCompany.__tablename__
-    if "gst_number" not in {c["name"] for c in inspect(engine).get_columns(table)}:
-        try:
-            with engine.begin() as c:
-                c.execute(text(f"ALTER TABLE {table} ADD COLUMN gst_number VARCHAR(20) NOT NULL DEFAULT ''"))
-        except Exception:
-            if "gst_number" not in {c["name"] for c in inspect(engine).get_columns(table)}:
-                raise   # not just another process adding it at the same moment
+    for table, columns in NEW_COLUMNS.items():
+        have = {c["name"] for c in inspect(engine).get_columns(table)}
+        for name, kind in columns.items():
+            if name in have:
+                continue
+            try:
+                with engine.begin() as c:
+                    c.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {kind}"))
+            except Exception:
+                if name not in {c["name"] for c in inspect(engine).get_columns(table)}:
+                    raise   # not just another process adding it at the same moment
 
 
 def session(engine):

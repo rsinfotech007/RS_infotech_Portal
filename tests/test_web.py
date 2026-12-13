@@ -465,3 +465,82 @@ def test_end_date_comes_from_the_calendar_and_today_marks_the_last_day(engine, m
     r = c.post(f"/workers/{worker}/remark", data={"remark": "Working", "end_date": "2026-12-09"})
     assert r.status_code == 422 and 'value="2026-12-09"' in text(r)
     assert c.post(f"/workers/{worker}/remark", data={"remark": "Left", "end_date": "2026-02-30"}).status_code == 422
+
+
+# ---------- attendance register ----------
+def month_form(**days):
+    """days: d3=("Working", 1, "0820", "0130") -> the fields the review table posts."""
+    form = {"month": "2026-12"}
+    for name, (state, shifts, *times) in days.items():
+        n = name[1:]
+        form.update({f"state_{n}": state, f"shifts_{n}": str(shifts)})
+        form.update({f"{k}_{n}": v for k, v in zip(("in", "out", "in2", "out2"), times)})
+    return form
+
+
+def test_register_photo_fills_a_table_and_saves_only_on_save(engine, make_client, clock):
+    clock[0] = datetime(2026, 11, 30, 10, 0)
+    worker = add_worker(engine, "Test Worker")
+    c = make_client()
+    assert "Read the register" in text(c.get(f"/attendance/{worker}"))
+    r = c.post(f"/attendance/{worker}/register", data={"month": "2026-11",
+                                                       "photo": (io.BytesIO(synthetic.register()), "r.png")})
+    page = text(r)
+    assert r.status_code == 200, page
+    assert 'name="in_2"' in page and 'value="08:20"' in page and 'value="01:30"' in page
+    assert 'value="19:30"' in page and 'value="05:00"' in page and "data:image/jpeg;base64," in page
+    assert query(engine, db.Attendance) == []                       # reading saves nothing
+
+
+def test_register_save_counts_night_and_second_shift_and_keeps_sunday_rule(engine, make_client, clock):
+    worker = add_worker(engine, current_salary="20800")
+    c = make_client()
+    form = month_form(d2=("Working", 1, "0820", "0130"), d3=("Working", 2, "0820", "1730", "1930", "0500"),
+                      d6=("Holiday", 1, "0800", "1630"), d13=("Working", 1, "0800", "1600"), d8=("Working", 1, "", ""))
+    r = c.post(f"/attendance/{worker}/register/save", data=form)
+    assert r.status_code == 303 and "month=2026-12" in r.headers["Location"]
+    assert {a.day.day for a in query(engine, db.Attendance)} == {2, 3, 6, 13}     # empty default days: no row
+    page = text(c.get(f"/attendance/{worker}"))
+    assert "17h 10m" in page and "18h 40m" in page and "not counted" in page      # night, two shifts, Sunday
+    assert 'name="days" type="number" min="0" max="366" step="any" value="27"' in page   # worked Sunday not added
+    edit = text(c.get(f"/attendance/{worker}/register?month=2026-12"))
+    assert 'value="01:30"' in edit and 'value="19:30"' in edit
+
+
+def test_register_save_is_all_or_nothing_and_stays_in_its_company(engine, make_client, clock):
+    worker = add_worker(engine)
+    c = make_client()
+    form = month_form(d2=("Working", 1, "0820", "1730"), d3=("Working", 1, "99", "1730"))
+    r = c.post(f"/attendance/{worker}/register/save", data=form)
+    assert r.status_code == 422 and "not a time" in text(r) and 'href="#day3"' in text(r)
+    assert query(engine, db.Attendance) == []
+    assert c.post(f"/attendance/{worker}/register/save", data={**form, "month": "2019-01"}).status_code == 404   # not a month on offer
+    other = make_client(company_id=2)
+    assert other.post(f"/attendance/{worker}/register/save", data=month_form(d2=("Working", 1, "0820", "1730"))).status_code == 404
+
+
+def test_today_table_has_a_shift_choice(engine, make_client, clock):
+    worker = add_worker(engine)
+    c = make_client()
+    c.post(f"/attendance/{worker}/in")
+    clock[0] = datetime(2026, 12, 9, 17, 30)
+    c.post(f"/attendance/{worker}/out")
+    assert 'name="shifts"' in text(c.get("/attendance"))
+    c.post(f"/attendance/{worker}/shifts", data={"shifts": "2"})
+    clock[0] = datetime(2026, 12, 9, 20, 0)
+    assert "In (shift 2)" in text(c.get("/attendance"))
+    c.post(f"/attendance/{worker}/in", data={"shift": "2"})
+    clock[0] = datetime(2026, 12, 10, 5, 0)          # next morning
+    assert "Out (yesterday&#39;s shift)" in text(c.get("/attendance"))
+    c.post(f"/attendance/{worker}/lastout")
+    assert query(engine, db.Attendance, day=WED.date())[0].out2_time == datetime(2026, 12, 10, 5, 0)
+
+
+def test_highlighted_times_must_be_confirmed_before_saving(engine, make_client, clock):
+    worker = add_worker(engine)
+    c = make_client()
+    form = {**month_form(d2=("Working", 1, "0820", "1730")), "check_2": "in"}
+    r = c.post(f"/attendance/{worker}/register/save", data=form)
+    assert r.status_code == 422 and "tick the box" in text(r) and 'name="checked"' in text(r)
+    assert 'name="check_2" value="in"' in text(r) and query(engine, db.Attendance) == []
+    assert c.post(f"/attendance/{worker}/register/save", data={**form, "checked": "1"}).status_code == 303

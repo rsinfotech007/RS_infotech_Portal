@@ -257,3 +257,15 @@ def test_onnxruntime_telemetry_is_switched_off():
     import os
     from wd_core import ocr
     assert ocr.available() and os.environ["ORT_DISABLE_TELEMETRY"] == "1"
+
+
+def test_register_times_are_repaired_and_marked():
+    from wd_core.register import clean_time, row_numbers, second_shift
+    assert clean_time("0820") == ("0820", False) and clean_time("08:20") == ("0820", False)
+    assert clean_time("0880") == ("0820", True)          # a 2 read as 8 is repaired and marked for checking
+    assert clean_time("Sunday")[0] is None
+    assert second_shift("17307019:30") == ("1730", "1930")
+    assert second_shift("20120 To 05100") == ("2020", "0500")
+    assert second_shift("Sunday") is None
+    dates = [(100, "03/11/26"), (150, "04/11/26"), (250, "061126")]   # days 1, 2 and 5 were not found
+    assert row_numbers(dates, 30) == [2, 3, 5]
