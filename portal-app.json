@@ -1,0 +1,1 @@
+{"name": "Vendor Analyzer", "slug": "vendor-analyzer", "entry": "vendor_analyzer_app:application", "requirements": "requirements.txt", "db_prefix": "vendor_analyzer_"}

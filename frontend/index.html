@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Purchase Price Analysis</title>
+<style>
+  :root {
+    --ink: #0f172a; --muted: #64748b; --line: #e2e8f0; --bg: #f1f5f9;
+    --card: #ffffff; --accent: #1d4ed8; --accent-ink: #ffffff;
+    --bad: #b91c1c; --good: #15803d; --warn-bg: #fef2f2; --ok-bg: #f0fdf4;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+         background: var(--bg); color: var(--ink); font-size: 14px; line-height: 1.45; }
+  button { font: inherit; cursor: pointer; }
+
+  .field { margin-bottom: 14px; }
+  .field label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 5px;
+                 text-transform: uppercase; letter-spacing: .04em; }
+  .field input { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; }
+  .field input:focus { outline: 2px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
+  .btn { border: 1px solid var(--line); background: var(--card); color: var(--ink);
+         padding: 9px 16px; border-radius: 8px; font-weight: 600; }
+  a.btn { text-decoration: none; }
+  .pager { display: flex; gap: 10px; align-items: center; justify-content: flex-end; margin-top: 10px; font-size: 12px; color: var(--muted); }
+  .btn:hover { background: #f8fafc; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .btn.primary:hover { background: #1e40af; }
+  .btn:disabled { cursor: default; }
+  .btn.primary:disabled { background: #cbd5e1; border-color: #cbd5e1; color: #475569; }
+
+  /* ---------- app shell ---------- */
+  .topbar { background: var(--card); border-bottom: 1px solid var(--line); padding: 14px 24px;
+            display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+            position: sticky; top: 0; z-index: 20; }
+  .topbar .title h1 { font-size: 17px; font-weight: 700; }
+  .topbar .title p { font-size: 12px; color: var(--muted); }
+  .topbar .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .whoami { font-size: 12px; color: var(--muted); }
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 24px; }
+  section { margin-bottom: 28px; }
+  h2 { font-size: 15px; font-weight: 700; margin-bottom: 12px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+  .cardsub { font-size: 13px; color: var(--muted); margin-bottom: 14px; }
+  .panelhead { font-size: 13px; font-weight: 700; margin: 16px 0 8px; }
+  .panelnote { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .panelgrid { display: flex; gap: 12px; flex-wrap: wrap; }
+  .panelgrid .field { flex: 1; min-width: 160px; }
+  .panelgrid select { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: #fff; }
+
+  /* ---------- selection ---------- */
+  .sel-row { display: flex; gap: 14px; align-items: flex-start; flex-wrap: wrap; margin-bottom: 14px; }
+  .sel-group { flex: 1; min-width: 240px; }
+  .sel-label { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase;
+               letter-spacing: .04em; margin-bottom: 8px; }
+  .ychips { display: flex; gap: 8px; flex-wrap: wrap; }
+  .ychip { border: 1px solid var(--line); background: var(--card); border-radius: 10px;
+           padding: 8px 12px; text-align: left; min-width: 120px; }
+  .ychip:hover { border-color: var(--accent); }
+  .ychip .yl { font-weight: 700; font-size: 14px; }
+  .ychip .yr { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .ychip.sel { border-color: var(--accent); background: #eff6ff; }
+  .ychip .yord { display: inline-block; min-width: 16px; height: 16px; border-radius: 8px; background: var(--accent);
+                 color: #fff; font-size: 10px; font-weight: 700; text-align: center; line-height: 16px; margin-right: 5px; }
+  .ychip.anchored { outline: 2px solid var(--ink); outline-offset: 1px; }
+  .achip { border: 1px dashed var(--line); background: var(--card); border-radius: 999px;
+           padding: 6px 14px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .achip:hover { border-color: var(--ink); color: var(--ink); }
+  .achip.active { border: 2px solid var(--ink); border-style: solid; color: var(--ink); background: #f8fafc; }
+  .sel-count { padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: #fff; }
+  #compareBtn { padding: 10px 22px; font-size: 14px; }
+  #selNote { font-size: 12px; color: var(--muted); margin-top: 10px; }
+
+  /* KPI cards */
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; }
+  .kpi { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; }
+  .kpi .label { font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .kpi .value { font-size: 24px; font-weight: 700; margin-top: 6px; }
+  .kpi .value.neg { color: var(--bad); }
+  .kpi .value.pos { color: var(--good); }
+  .kpi .note { font-size: 12px; color: var(--muted); margin-top: 4px; }
+
+  .cardhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+  .cardhead h2 { margin-bottom: 0; }
+  .dlbtn { border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 8px;
+           padding: 4px 10px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .dlbtn:hover { border-color: var(--accent); color: var(--accent); }
+  .dlbtn:disabled { opacity: .5; cursor: default; }
+  .takeaways li { margin: 0 0 10px 18px; }
+  .takeaways strong { font-weight: 700; }
+
+  /* tables */
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { font-size: 11px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted);
+       background: #f8fafc; position: sticky; top: 0; }
+  td.num, th.num { text-align: right; }
+  .neg { color: var(--bad); }
+  .pos { color: var(--good); }
+  .table-scroll { overflow: auto; max-height: 560px; border: 1px solid var(--line); border-radius: 10px; }
+  .sortable { cursor: pointer; user-select: none; }
+  .sortable:hover { color: var(--ink); }
+
+  /* grid controls */
+  .grid-controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
+  .grid-controls input[type=search] { padding: 8px 12px; border: 1px solid var(--line); border-radius: 8px;
+                                      font: inherit; min-width: 240px; flex: 1; max-width: 380px; }
+  .chip { border: 1px solid var(--line); background: var(--card); border-radius: 999px;
+          padding: 6px 14px; font-size: 13px; font-weight: 600; color: var(--muted); }
+  .chip.active { background: var(--ink); border-color: var(--ink); color: #fff; }
+  .row-count { font-size: 12px; color: var(--muted); margin-left: auto; }
+  .pill { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+  .pill.loss { background: var(--warn-bg); color: var(--bad); }
+  .pill.profit { background: var(--ok-bg); color: var(--good); }
+  .pill.flat { background: #f1f5f9; color: var(--muted); }
+  .pill.new { background: #eff6ff; color: var(--accent); }
+  td.product { white-space: normal; min-width: 200px; max-width: 320px; }
+
+  /* charts */
+  .chart-wrap { overflow-x: auto; }
+  .chart-note { font-size: 12px; color: var(--muted); margin-top: 8px; }
+  .legend { display: flex; gap: 18px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-bottom: 10px; }
+  .legend b { color: var(--ink); }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
+
+  .added-item { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border: 1px solid var(--line);
+                border-radius: 8px; margin-bottom: 6px; font-size: 13px; background: #f8fafc; }
+  .added-item .del { margin-left: auto; color: var(--bad); border: none; background: none; font-weight: 600; }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-right: 5px; }
+  details { font-size: 13px; }
+  details summary { cursor: pointer; font-weight: 700; font-size: 14px; }
+  details ul { margin: 12px 0 4px 20px; }
+  details li { margin-bottom: 8px; }
+  details code { background: var(--bg); padding: 1px 6px; border-radius: 4px; font-size: 12px; }
+
+  footer { color: var(--muted); font-size: 12px; padding: 0 24px 32px; max-width: 1240px; margin: 0 auto; }
+  #loadNote { color: var(--good); font-size: 12px; margin-left: 8px; }
+  #emptyState p { color: var(--muted); font-size: 14px; line-height: 1.55; margin: 0 0 16px; max-width: 560px; }
+  @media (max-width: 640px) {
+    .wrap { padding: 16px; }
+    .topbar { padding: 12px 16px; }
+    .kpi .value { font-size: 20px; }
+  }
+</style>
+</head>
+<body>
+
+<div id="appView">
+  <div class="topbar">
+    <div class="title">
+      <h1>Purchase Price Analysis</h1>
+      <p id="periodLine">Choose the periods to compare</p>
+    </div>
+    <div class="actions">
+      <span id="whoami" class="whoami" style="display:none"></span>
+      <label class="btn" id="uploadLabel" for="fileInput" style="display:inline-block">Load new input file</label>
+      <input id="fileInput" type="file" accept=".xlsx,.xls" style="display:none">
+      <button class="btn" id="downloadBtn">Download Excel</button>
+      <button class="btn" id="pdfBtn">Download PDF</button>
+      <button class="btn" id="historyBtn">History</button>
+      <a class="btn" href="/apps">Back to my apps</a>
+    </div>
+  </div>
+
+  <div class="wrap">
+   <div id="dashView">
+    <section class="card" id="emptyState">
+      <h2>Start by loading the workbook</h2>
+      <p>Nothing is loaded yet. Upload the vendor/item workbook: the periods in the file are detected automatically,
+         and you then choose which of them to compare.</p>
+      <p>How a comparison works: you pick the <b>periods</b> you want to look at, then pick
+         one <b>anchor period</b> as the baseline. Every other selected period is compared against the anchor's prices,
+         showing extra cost or savings in rupees and percentages. Periods are labeled by year; when one covers only
+         part of a year, the results note its exact dates. Two ranges in the same calendar year stay separate, labeled
+         with their months, and are never merged.</p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <label class="btn primary" for="fileInput" style="display:inline-block">Upload input workbook (.xlsx)</label>
+      </div>
+    </section>
+
+    <section class="card" id="selCard" style="display:none">
+      <h2>Choose what to compare</h2>
+      <p class="cardsub">Pick the periods to include, then the <b>anchor period</b> - the baseline every other
+        period is compared against. Labels show the period's year; two ranges in the same calendar year stay separate,
+        labeled with their months, and are never merged into one year.</p>
+      <div class="sel-row">
+        <div class="sel-group" style="max-width:220px">
+          <div class="sel-label">How many periods?</div>
+          <select id="selCount" class="sel-count"></select>
+        </div>
+        <div class="sel-group">
+          <div class="sel-label">Select the periods <span id="selProgress" style="text-transform:none"></span></div>
+          <div class="ychips" id="yearChips"></div>
+        </div>
+      </div>
+      <div class="sel-row" id="anchorRow" style="display:none">
+        <div class="sel-group">
+          <div class="sel-label">Anchor period (the baseline everything is compared against)</div>
+          <div class="ychips" id="anchorChips"></div>
+        </div>
+      </div>
+      <div id="appliedNote" class="chart-note" style="margin:0 0 10px"></div>
+      <button class="btn primary" id="compareBtn" disabled>Give Comparison</button>
+      <span id="selNote"></span>
+    </section>
+
+    <div id="compareView" style="display:none">
+      <section class="kpis" id="purchStrip" style="margin-bottom:14px"></section>
+      <section class="kpis" id="kpis"></section>
+
+      <section class="card">
+        <h2>What the data says</h2>
+        <ul class="takeaways" id="takeaways"></ul>
+      </section>
+
+      <section class="card">
+        <div class="cardhead"><h2>Item price impact vs anchor</h2><button class="dlbtn" data-png="itemChart" data-name="Item_price_impact" data-title="Item price impact vs anchor" data-legend="itemChartLegend" type="button">Download PNG</button></div>
+        <div class="legend" id="itemChartLegend"></div>
+        <div class="chart-wrap" id="itemChart"></div>
+        <p class="chart-note">Top items by rupee impact. Green bar above the line = savings vs anchor prices; red below = extra cost. One bar per selected comparison period.</p>
+      </section>
+
+      <section class="card">
+        <div class="cardhead"><h2>Vendor price impact vs anchor</h2><button class="dlbtn" data-png="vendorChart" data-name="Vendor_price_impact" data-title="Vendor price impact vs anchor" data-legend="vendorChartLegend" type="button">Download PNG</button></div>
+        <div class="legend" id="vendorChartLegend"></div>
+        <div class="chart-wrap" id="vendorChart"></div>
+        <p class="chart-note">Top vendors by rupee impact. Green bar above the line = savings vs anchor prices; red below = extra cost. One bar per selected comparison period.</p>
+      </section>
+
+      <section class="card">
+        <div class="cardhead"><h2>Top 20 products by price impact</h2><button class="dlbtn" data-xlsx="top-items" type="button">Download Excel</button></div>
+        <div class="table-scroll" style="max-height:none;border:none">
+          <table id="topItemsTable"><thead></thead><tbody></tbody></table>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="cardhead"><h2>Top 20 vendors by price impact</h2><button class="dlbtn" data-xlsx="top-vendors" type="button">Download Excel</button></div>
+        <div class="table-scroll" style="max-height:none;border:none">
+          <table id="topVendorsTable"><thead></thead><tbody></tbody></table>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="cardhead"><h2>Item detail</h2><button class="dlbtn" id="detailDl" data-xlsx="detail" type="button">Download Excel</button></div>
+        <div class="grid-controls">
+          <input type="search" id="searchBox" placeholder="Search item number, product or vendor...">
+          <button class="chip fchip active" data-filter="all">All</button>
+          <button class="chip fchip" data-filter="up">Price increased</button>
+          <button class="chip fchip" data-filter="down">Price decreased</button>
+          <button class="chip fchip" data-filter="flagged">Flagged</button>
+          <span class="row-count" id="rowCount"></span>
+        </div>
+        <div class="table-scroll">
+          <table id="grid">
+            <thead><tr id="gridHead"></tr></thead>
+            <tbody id="gridBody"></tbody>
+          </table>
+        </div>
+        <div class="pager" style="display:none"><button class="btn" data-step="-1" type="button">Previous</button><span class="pageNo" aria-live="polite"></span><button class="btn" data-step="1" type="button">Next</button></div>
+      </section>
+    </div><!-- /compareView -->
+
+    <div id="singleView" style="display:none">
+      <section class="kpis" id="singleKpis"></section>
+      <section class="card">
+        <div class="cardhead"><h2 id="singleTitle">Purchases</h2><button class="dlbtn" data-xlsx="purchases" type="button">Download Excel</button></div>
+        <div class="table-scroll">
+          <table id="singleTable">
+            <thead><tr>
+              <th>Vendor Account</th><th>Vendor Name</th><th>Item number</th><th>Product name</th>
+              <th class="num">Quantity</th><th>Unit</th><th class="num">Purchase (₹)</th><th class="num">Unit price (₹)</th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="pager" style="display:none"><button class="btn" data-step="-1" type="button">Previous</button><span class="pageNo" aria-live="polite"></span><button class="btn" data-step="1" type="button">Next</button></div>
+      </section>
+      <section class="card">
+        <div class="cardhead"><h2>Vendor totals</h2><button class="dlbtn" data-xlsx="vendor-totals" type="button">Download Excel</button></div>
+        <div class="table-scroll" style="max-height:none;border:none">
+          <table id="singleVendorTable">
+            <thead><tr><th>Vendor</th><th class="num">Items</th><th class="num">Spend (₹)</th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
+    </div><!-- /singleView -->
+
+    <section class="card" id="recordsCard" style="display:none">
+      <h2>Manual records (from earlier data)</h2>
+      <p class="cardsub">These records were entered by hand in the past. They still join the comparison when the
+        periods they were recorded against are present in the loaded file. New manual records can no longer be added.</p>
+      <p class="panelnote" id="recordsNote" style="display:none"></p>
+      <div id="recordsList"></div>
+    </section>
+
+    <section class="card" id="calcCard" style="display:none">
+      <details>
+        <summary>How the numbers are calculated</summary>
+        <ul>
+          <li><b>Periods from the file's date ranges</b>: every period is the exact date range recorded in the file, labeled by its year. When a period covers only part of a year, its exact dates appear in the results note. Two periods in the same calendar year are labeled with their months and compared separately - nothing is combined, merged or aggregated across periods, and no months are invented beyond the file's actual rows.</li>
+          <li><b>Unit price in a period</b> = that period's purchase value &divide; that period's quantity. A price exists only where the item was actually bought in that period.</li>
+          <li><b>Impact</b> = (comparison price &minus; anchor price) &times; comparison quantity. Positive (red) = extra cost; negative (green) = savings at the comparison period's quantities. In the impact charts, savings (green) rise above the zero line and extra cost (red) drops below it.</li>
+          <li><b>Per-item percentage</b> = (comparison price &minus; anchor price) &divide; anchor price - the price change, independent of quantity.</li>
+          <li><b>Aggregate percentages</b> (dashboard, top-20 tables) = total impact &divide; total anchor cost of the same quantities, over items with a usable anchor price. The note under each percentage says how much of the period's spend that covers.</li>
+          <li>Items with <b>no anchor-period price</b> cannot be compared: they are flagged and excluded from impact and percentages. An item whose <b>unit changed</b> between periods is excluded the same way.</li>
+          <li>Items bought in the anchor period but not in a comparison period do not appear: the figures measure price impact on continuing purchases, not changes in what was bought.</li>
+          <li>Service lines with non-numeric codes (ZC...) are excluded, matching the reference output sheet.</li>
+          <li>Older manual records join only when the periods they were recorded against are present in the loaded file; otherwise they stay listed but out of the math.</li>
+        </ul>
+      </details>
+    </section>
+   </div><!-- /dashView -->
+
+    <section class="card" id="historyView" style="display:none">
+      <div class="cardhead"><h2>History</h2><button class="btn" id="historyBackBtn" type="button">&larr; Back to dashboard</button></div>
+      <p class="cardsub">Uploads, edits and exports are shared by everyone in your company - the newest 40 actions and 4 file sessions are kept.</p>
+      <h3 class="panelhead">File sessions</h3>
+      <div id="snapshotList"></div>
+      <h3 class="panelhead">Activity</h3>
+      <div id="historyList"></div>
+    </section>
+
+  </div>
+
+  <footer id="sourceNote"></footer>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
