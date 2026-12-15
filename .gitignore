@@ -1,0 +1,10 @@
+node_modules/
+__pycache__/
+*.pyc
+.venv/
+.env
+dev.db
+# company data: never commit
+data/
+*.xlsx
+*.xls

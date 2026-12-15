@@ -1,0 +1,1 @@
+{"name": "Vendor Reconciliation", "slug": "vendor-reconciliation", "entry": "vendor_reconciliation_app:application", "requirements": "requirements.txt", "db_prefix": "vendor_reconciliation_"}
