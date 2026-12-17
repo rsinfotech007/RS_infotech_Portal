@@ -5,3 +5,4 @@ PyMySQL>=1.1,<2
 argon2-cffi>=23.1
 cryptography>=42
 pyotp>=2.9
+
