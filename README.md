@@ -80,8 +80,8 @@ tests/test_portal.py
 
 ## Reconciliation categories
 
-- **A** payments / receipts in the company ledger not in the vendor statement
-- **B** debit notes / adjustments not matched
-- **C** vendor invoices not found in the company ledger
-- **D** amount differences on matched references
-- **E** other unmatched company entries needing review
+- **A** payments / receipts in the company ledger not in the vendor statement.
+- **B** debit notes / adjustments not matched.
+- **C** vendor invoices not found in the company ledger.
+- **D** amount differences on matched references.
+- **E** other unmatched company entries needing review.
