@@ -282,6 +282,25 @@ def flag_suite():
     check('flagged rows export to PDF', c.get('/api/export/report.pdf').status_code == 200)
 
 
+def strict_file_wrapper(f, size=8192):
+    """Like servers (Passenger/LiteSpeed) whose wsgi.file_wrapper needs a real file descriptor."""
+    f.fileno()
+    return iter(lambda: f.read(size), b'')
+
+
+def download_suite():
+    print('--- downloads on a server with a strict file wrapper ---')
+    c = client(6)
+    c.environ_base['wsgi.file_wrapper'] = strict_file_wrapper
+    upload(c, rich_wb(), 'd.xlsx')
+    select(c, ['p1', 'p2', 'p3'], 'p1')
+    for path, magic in (('/api/download', b'PK'), ('/api/export/top-items.xlsx', b'PK'),
+                        ('/api/export/detail.xlsx', b'PK'), ('/api/export/report.pdf', b'%PDF-')):
+        r = c.get(path)
+        check('%s downloads' % path, r.status_code == 200 and r.data[:len(magic)] == magic
+              and 'attachment' in r.headers.get('Content-Disposition', ''), r.status_code)
+
+
 def label_suite():
     check('full-year range labels as bare year', transform.period_label('01-01-2025 to 31-12-2025') == '2025')
     check('cross-year range labels as end year', transform.period_label('01-04-2025 to 31-03-2026') == '2026')
@@ -294,6 +313,7 @@ def main():
     gate_suite()
     limit_suite()
     calc_suite()
+    download_suite()
     flag_suite()
     schema_suite()
     print('--- (c) no cookies ---')

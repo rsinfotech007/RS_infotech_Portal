@@ -12,7 +12,7 @@ import io
 import os
 from urllib.parse import urlparse
 
-from flask import Flask, g, jsonify, request, send_file
+from flask import Flask, Response, g, jsonify, request
 from markupsafe import escape
 
 from . import db, reports
@@ -405,8 +405,9 @@ def _export_context(kinds):
 
 
 def _send_bytes(buf, name, mime):
-    buf.seek(0)
-    return send_file(buf, as_attachment=True, download_name=name, mimetype=mime)
+    # Plain Response, not send_file: the portal host's wsgi.file_wrapper cannot stream an in-memory buffer.
+    return Response(buf.getvalue(), mimetype=mime,
+                    headers={'Content-Disposition': 'attachment; filename="%s"' % name})
 
 
 _XLSX_EXPORTS = {
