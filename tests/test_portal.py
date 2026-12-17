@@ -207,6 +207,22 @@ def results_suite():
     check('older reports and rows were removed with their history rows', len(gone.list()) == 25)
 
 
+def strict_file_wrapper(f, size=8192):
+    """Like servers (Passenger/LiteSpeed) whose wsgi.file_wrapper needs a real file descriptor."""
+    f.fileno()
+    return iter(lambda: f.read(size), b'')
+
+
+def download_suite():
+    print('--- download on a server with a strict file wrapper ---')
+    c = client(6)
+    c.environ_base['wsgi.file_wrapper'] = strict_file_wrapper
+    token = reconcile(c).get_json()['result']['id']
+    r = c.get('/api/download/' + token)
+    check('the Excel report downloads', r.status_code == 200 and r.data[:2] == b'PK'
+          and 'attachment' in r.headers.get('Content-Disposition', ''), r.status_code)
+
+
 def schema_suite():
     print('--- schema ---')
     md = db.define_tables('vendor_reconciliation_')
@@ -225,6 +241,7 @@ def main():
     gate_suite()
     limit_suite()
     results_suite()
+    download_suite()
     schema_suite()
     print('--- (c) no cookies ---')
     want = {(r.rule, m) for r in application.url_map.iter_rules() for m in r.methods - {'HEAD', 'OPTIONS'}}

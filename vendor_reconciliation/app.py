@@ -6,13 +6,12 @@ portal.engine, portal.db_prefix). All data belongs to portal.user's company_id.
 
 Run outside the portal for development:  python dev_server.py
 """
-import io
 import os
 import secrets
 from datetime import datetime
 from urllib.parse import urlparse
 
-from flask import Flask, g, jsonify, request, send_file
+from flask import Flask, Response, g, jsonify, request
 from markupsafe import escape
 from werkzeug.utils import secure_filename
 
@@ -182,8 +181,9 @@ def download(token):
     content = g.store.report(token)
     if not content:
         return jsonify({'error': 'Report not found. Run reconciliation again.'}), 404
-    return send_file(io.BytesIO(content), as_attachment=True,
-                     download_name='Account_Reconciliation_Report.xlsx', mimetype=XLSX)
+    # Plain Response, not send_file: the portal host's wsgi.file_wrapper cannot stream an in-memory buffer.
+    return Response(content, mimetype=XLSX,
+                    headers={'Content-Disposition': 'attachment; filename="Account_Reconciliation_Report.xlsx"'})
 
 
 @app.errorhandler(413)
