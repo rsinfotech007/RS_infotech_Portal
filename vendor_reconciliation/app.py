@@ -7,6 +7,7 @@ portal.engine, portal.db_prefix). All data belongs to portal.user's company_id.
 Run outside the portal for development:  python dev_server.py
 """
 import os
+import re
 import secrets
 from datetime import datetime
 from urllib.parse import urlparse
@@ -19,7 +20,6 @@ from . import db
 
 DIST = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'frontend', 'dist'))
 PAGE_SIZE = 25
-ALLOWED = {'.xlsx', '.xlsm', '.csv', '.txt', '.pdf'}
 XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
 
 app = Flask(__name__, static_folder=DIST, static_url_path='')
@@ -73,67 +73,43 @@ def me():
 
 # ---------- reconciliation ----------
 
-def _display_rows(data):
-    def when(value):
-        return value.isoformat() if hasattr(value, 'isoformat') else (str(value) if value else '')
-    rows = []
-    for item in data['matched']:
-        diff = float(item.get('difference') or 0)
-        rows.append({
-            'date': when(item.get('date')), 'reference': item.get('reference', ''),
-            'particulars': item.get('particulars', ''), 'account_amount': item.get('account_amount', 0),
-            'vendor_amount': item.get('vendor_amount', 0), 'difference': diff,
-            'status': 'Amount Difference' if abs(diff) > 0.009 else 'Matched',
-            'category': 'D' if abs(diff) > 0.009 else '-'})
-    for item in data['unmatched_account']:
-        rows.append({'date': when(item.get('date')), 'reference': item.get('reference', ''),
-                     'particulars': item.get('particulars', ''), 'account_amount': item.get('amount', 0),
-                     'vendor_amount': None, 'difference': None, 'status': 'Company Ledger Only',
-                     'category': 'A/B/E'})
-    for item in data['unmatched_vendor']:
-        rows.append({'date': when(item.get('date')), 'reference': item.get('reference', ''),
-                     'particulars': item.get('particulars', ''), 'account_amount': None,
-                     'vendor_amount': item.get('amount', 0), 'difference': None,
-                     'status': 'Vendor Statement Only', 'category': 'B/C'})
-    rows.sort(key=lambda row: row.get('date') or '', reverse=True)
-    return rows
-
-
 @app.post('/api/reconcile')
 def reconcile():
-    from . import reconciliation  # imported here: openpyxl is only needed for this route
+    from . import reconciliation, statements  # imported here: openpyxl and pdfplumber are only needed for this route
     account = request.files.get('account_file')
     vendor = request.files.get('vendor_file')
-    has_vendor_file = bool(vendor and vendor.filename)
-    vendor_text = request.form.get('vendor_text', '').strip()
-    cutoff = request.form.get('cutoff_date', '').strip()
     if not account or not account.filename:
-        return jsonify({'error': 'Please upload the Company / Account Ledger.'}), 400
-    if not has_vendor_file and not vendor_text:
-        return jsonify({'error': 'Please upload the Vendor Statement or paste its text.'}), 400
+        return jsonify({'error': 'Please upload the company account statement (Excel).'}), 400
+    if not vendor or not vendor.filename:
+        return jsonify({'error': 'Please upload the vendor statement (PDF).'}), 400
+    account_name, vendor_name = secure_filename(account.filename), secure_filename(vendor.filename)
+    if os.path.splitext(account_name)[1].lower() not in ('.xlsx', '.xlsm'):
+        return jsonify({'error': 'The company account statement must be an Excel file (.xlsx).'}), 400
+    if os.path.splitext(vendor_name)[1].lower() != '.pdf':
+        return jsonify({'error': 'The vendor statement must be a PDF file.'}), 400
+    # the vendor account number is the PDF file name (00000027.pdf) unless it is typed in
+    account_no = request.form.get('vendor_account', '').strip() or re.sub(r'\D', '', os.path.splitext(vendor_name)[0])
     try:
-        for f in [account, vendor] if has_vendor_file else [account]:
-            ext = os.path.splitext(secure_filename(f.filename))[1].lower()
-            if ext not in ALLOWED:
-                raise ValueError(f'Unsupported file type: {ext}')
-        account_name = secure_filename(account.filename)
-        vendor_name = secure_filename(vendor.filename) if has_vendor_file else 'Pasted vendor statement.txt'
-        data = reconciliation.reconcile_files(account.read(), account_name,
-                                              vendor.read() if has_vendor_file else None,
-                                              vendor_name, vendor_text, cutoff)
+        as_at = datetime.strptime(request.form['cutoff_date'], '%Y-%m-%d').date() if request.form.get('cutoff_date') else None
+        company = statements.parse_company_statement(account.read(), account_no or None)
+        data = reconciliation.reconcile(company, statements.parse_vendor_pdf(vendor.read()), as_at)
         report = reconciliation.make_report(data).getvalue()
     except Exception as e:
         app.logger.exception('could not process statements')
         return jsonify({'error': f'Could not process statements: {e}'}), 400
     token = secrets.token_urlsafe(18)
+    counts = data['counts']
     record = {
         'date': datetime.now().strftime('%d %b %Y, %I:%M %p'),
-        'account_name': account_name, 'vendor_name': vendor_name,
-        'account_count': len(data['account']), 'vendor_count': len(data['vendor']),
-        'matched_count': len(data['matched']), 'unmatched_account': len(data['unmatched_account']),
-        'unmatched_vendor': len(data['unmatched_vendor']), 'differences': len(data['differences']),
-        'categories': {k: len(v) for k, v in data['categories'].items()}}
-    g.store.add(token, record, _display_rows(data), report)
+        'account_name': account_name, 'vendor_name': vendor_name, 'vendor_account': data['account'],
+        'party': data['party'], 'as_at': data['as_at'].isoformat(),
+        'account_count': counts['company'], 'vendor_count': counts['vendor'], 'matched_count': counts['matched'],
+        'unmatched_account': counts['unmatched_company'], 'unmatched_vendor': counts['unmatched_vendor'],
+        'differences': sum(1 for it in data['items'] if it['cat'] == 'D'),
+        'categories': {k: sum(1 for it in data['items'] if it['cat'] == k) for k in 'ABCDE'},
+        'balances': {'vendor': float(data['balance_vendor']), 'company': float(data['balance_company']),
+                     'control': float(data['control'])}}
+    g.store.add(token, record, data['rows'], report)
     return jsonify({'ok': True, 'result': dict(record, id=token), 'history': g.store.list()})
 
 

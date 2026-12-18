@@ -1,9 +1,18 @@
 # Vendor Account Reconciliation Dashboard
 
-Compares a company's account ledger with a vendor's statement, lists what
-matched, what is missing on either side and where amounts differ, and produces
-an Excel report (Reconciliation and Audit Trail sheets). Inputs can be
-`.xlsx`, `.xlsm`, `.csv`, `.txt` or `.pdf`, or pasted Tally-style ledger text.
+Compares the company's account statement (Excel, one sheet with many vendors)
+with the ledger a vendor sends (PDF, named by the vendor account number, e.g.
+`00000027.pdf`). It picks that vendor's block from the Excel statement, matches
+the two sides, and produces an Excel report in the reference format: a balance
+bridge from the vendor's balance to the company's books, sections A-E and an
+Audit Trail sheet. The bridge ends in a control check that must be 0.00.
+
+Matching, in order: invoice / document number (and company vouchers such as
+`DN...` named in the vendor's narration), then identical amounts on nearby
+dates, then amounts within Rs 1. Both statements are checked against their own
+Opening / Closing lines, and a statement that does not add up is refused rather
+than reconciled wrongly. The company's books are taken as at the vendor ledger's
+end date unless a later "as at" date is given.
 
 Original app by Ankit Kumar. This branch runs it inside the RS Infotech portal.
 
@@ -53,7 +62,8 @@ npm run build          # writes frontend/dist, served by the Flask app
 npm run dev            # optional: Vite on :5173, proxies /api to dev_server.py
 ```
 
-Tests (SQLite, no server needed; needs `frontend/dist` built):
+Tests (SQLite, no server needed; needs `frontend/dist` built and `pip install reportlab`
+to draw the synthetic vendor PDFs):
 
 ```
 python tests/test_portal.py
@@ -80,8 +90,9 @@ tests/test_portal.py
 
 ## Reconciliation categories
 
-- **A** payments / receipts in the company ledger not in the vendor statement.
-- **B** debit notes / adjustments not matched.
-- **C** vendor invoices not found in the company ledger.
-- **D** amount differences on matched references.
-- **E** other unmatched company entries needing review.
+- **A** payments in the company books not in the vendor ledger.
+- **B** debit / credit notes not matched (either side).
+- **C** invoices not matched (either side).
+- **D** amount differences on matched references (decimal and larger).
+- **E** everything else: opening balance difference, TDS and payments only the
+  vendor shows, company entries posted after the vendor ledger ends.

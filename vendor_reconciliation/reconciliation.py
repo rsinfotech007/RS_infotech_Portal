@@ -1,234 +1,299 @@
-import io, os, re, csv
-from datetime import datetime, date
+"""Reconcile the company's account statement against the vendor's ledger and build the Excel report.
+
+Everything is expressed as `payable`: the change in what the company owes the vendor (positive = owes more).
+The vendor's closing balance and the company's balance differ by exactly the sum of the reconciling items,
+so the report can end with a control check that must be zero: if parsing or matching went wrong it is not.
+
+Matching, in order (each entry is used once):
+  1. reference    company invoice no. = vendor document no., or a company voucher (DN..., INV...) named
+                  in the vendor's narration
+  2. amount       same kind of entry, identical amount, nearest date within a few days
+  3. rounding     same kind of entry, amounts within Rs 1, nearest date
+Matched entries whose amounts differ are category D.
+Categories: A payments in the company books not in the vendor's; B debit/credit notes not matched;
+C invoices not matched; D amount differences; E everything else (opening difference, TDS, payments only the
+vendor shows, company entries posted after the vendor's ledger ends).
+"""
+import io
+import re
 from collections import defaultdict
-from openpyxl import load_workbook, Workbook
-from openpyxl.styles import Font, PatternFill, Border, Side, Alignment
-from openpyxl.utils import get_column_letter
+from decimal import Decimal
+
+ZERO = Decimal('0.00')
+ROUNDING_LIMIT = Decimal('1.00')
+WINDOW_DAYS = {'payment': 10, 'note': 45, 'invoice': 31, 'tds': 10}
+VOUCHER_IN_TEXT = re.compile(r'(?:DN|INV|JMP)\d{7,}')
+COMPANY_CAT = {'payment': 'A', 'note': 'B', 'invoice': 'C'}
+VENDOR_CAT = {'invoice': 'C', 'note': 'B', 'payment': 'E', 'tds': 'E'}
+KIND_NAME = {'payment': 'Payment', 'note': 'Note', 'invoice': 'Invoice', 'tds': 'TDS'}
 
 
-def norm(value):
-    if value is None: return ''
-    s = str(value).upper().strip()
-    return re.sub(r'[^A-Z0-9]', '', s)
+def _norm(text):
+    return re.sub(r'[^A-Z0-9]', '', str(text or '').upper())
 
 
-def as_date(v):
-    if isinstance(v, datetime): return v.date()
-    if isinstance(v, date): return v
-    if v:
-        for fmt in ('%d-%b-%y', '%d-%m-%Y', '%d/%m/%Y', '%Y-%m-%d', '%d-%b-%Y'):
-            try: return datetime.strptime(str(v).strip(), fmt).date()
-            except ValueError: pass
-    return None
+def _sign(x):
+    return (x > 0) - (x < 0)
 
 
-def as_amount(v):
-    if isinstance(v, (int, float)): return float(v)
-    if v is None: return 0.0
-    s = str(v).replace(',', '').replace('₹', '').strip()
-    if not s or s == '-': return 0.0
-    neg = s.startswith('(') and s.endswith(')')
-    s = s.strip('()')
-    try: n = float(s)
-    except ValueError: return 0.0
-    return -n if neg else n
+def _fmt(x):
+    return '{:,.2f}'.format(x)
 
 
-def read_excel_transactions(raw, filename, source):
-    wb = load_workbook(io.BytesIO(raw), data_only=True, read_only=True)
-    tx = []
-    for ws in wb.worksheets:
-        header_row = None; cols = {}
-        for ridx, row in enumerate(ws.iter_rows(values_only=True), 1):
-            vals = [str(x).strip().lower() if x is not None else '' for x in row]
-            joined = ' '.join(vals)
-            if 'date' in vals and any('amount' in x for x in vals) and (any('voucher' in x for x in vals) or any('invoice' in x for x in vals)):
-                header_row = ridx
-                for i, v in enumerate(vals):
-                    if v in ('date',): cols['date'] = i
-                    elif 'voucher' in v: cols['voucher'] = i
-                    elif 'invoice' in v: cols['invoice'] = i
-                    elif 'description' in v or 'particular' in v: cols['particulars'] = i
-                    elif v == 'amount': cols['amount'] = i
-                break
-        if header_row:
-            for row in ws.iter_rows(min_row=header_row+1, values_only=True):
-                if not row or cols.get('date') is None: continue
-                dt = as_date(row[cols['date']] if cols['date'] < len(row) else None)
-                if not dt: continue
-                voucher = row[cols['voucher']] if cols.get('voucher') is not None and cols['voucher'] < len(row) else ''
-                invoice = row[cols['invoice']] if cols.get('invoice') is not None and cols['invoice'] < len(row) else ''
-                part = row[cols['particulars']] if cols.get('particulars') is not None and cols['particulars'] < len(row) else ''
-                amount = as_amount(row[cols['amount']] if cols.get('amount') is not None and cols['amount'] < len(row) else 0)
-                refs = extract_refs([voucher, invoice, part])
-                if not refs and not amount: continue
-                tx.append({'date':dt,'reference':str(voucher or invoice or ''),'particulars':str(part or ''),'amount':amount,'refs':refs,'source':source})
-            if tx: break
-    return tx
+def _company_kind(e):
+    if e['payable'] > 0:
+        return 'invoice'
+    v = e['voucher'].upper()
+    if v.startswith('JMP') or (not e['invoice'] and not v.startswith('DN')):
+        return 'payment'
+    return 'note'
 
 
-def extract_refs(values):
-    refs=[]
-    for value in values:
-        if value is None: continue
-        s=str(value).upper()
-        for token in re.findall(r'[A-Z]{1,8}[A-Z0-9]*(?:[-/][A-Z0-9]+){1,5}|[A-Z]{2,8}\d{5,}', s):
-            n=norm(token)
-            if len(n)>=5 and n not in refs: refs.append(n)
-    return refs
+def _vendor_kind(e):
+    if e['payable'] > 0:
+        return 'invoice'
+    if 'TDS' in (e['doc_type'] + ' ' + e['description']).upper():
+        return 'tds'
+    return 'note' if e['doc_type'].upper().startswith('CREDIT MEMO') else 'payment'
 
 
-def read_text_transactions(text, source):
-    tx=[]
-    # Handles Tally-style lines, including continuation lines that inherit the date.
-    date_re=re.compile(r'^(\d{1,2}[-/][A-Za-z]{3}[-/]\d{2,4}|\d{1,2}[-/]\d{1,2}[-/]\d{2,4})\s*(.*)$')
-    current_date=None
-    for rawline in text.splitlines():
-        line=' '.join(rawline.strip().split())
-        if not line: continue
-        m=date_re.match(line)
-        if m:
-            current_date=as_date(m.group(1)); line=m.group(2).strip()
-        if not current_date: continue
-        # Extract voucher reference and transaction amount from Tally ledger rows.
-        refs=extract_refs([line])
-        amounts=re.findall(r'(?<![A-Z0-9])(?:\d{1,3}(?:,\d{2,3})+|\d+)\.\d{2}(?![A-Z0-9])|(?<![A-Z0-9])\d{1,3}(?:,\d{2,3})+(?![A-Z0-9])', line)
-        if not amounts: continue
-        # Prefer currency-shaped values; do not mistake invoice/voucher suffixes for amounts.
-        amount=as_amount(amounts[0])
-        vch_type=''
-        for typ in ('RTGS Receipt','NEFT Receipt','Receipt','Payment','Sales','TDS Journal','Journal'):
-            if typ.lower() in line.lower(): vch_type=typ; break
-        ref=refs[-1] if refs else ''
-        tx.append({'date':current_date,'reference':ref,'particulars':line[:180],'amount':amount,'refs':refs,'source':source,'vch_type':vch_type})
-    return tx
+def _entries(company, vendor):
+    cl = []
+    for e in company['entries']:
+        ref = e['voucher'] if e['voucher'].upper().startswith('DN') or not e['invoice'] else e['invoice']
+        cl.append(dict(e, kind=_company_kind(e), ref=ref, keys={k for k in (_norm(e['invoice']), _norm(e['voucher'])) if k}))
+    vl = []
+    for e in vendor['entries']:
+        named = set(VOUCHER_IN_TEXT.findall(_norm(e['narration'] + e['description'])))
+        vl.append(dict(e, kind=_vendor_kind(e), keys=({_norm(e['doc_no'])} | named) - {''}))
+    return cl, vl
 
 
-def read_any(raw, filename, pasted, source):
-    ext=os.path.splitext(filename or '')[1].lower()
-    if pasted: return read_text_transactions(pasted, source)
-    if ext in ('.xlsx','.xlsm'): return read_excel_transactions(raw, filename, source)
-    if ext=='.csv':
-        text=raw.decode('utf-8-sig', errors='ignore')
-        return read_text_transactions(text, source)
-    if ext=='.txt': return read_text_transactions(raw.decode('utf-8-sig', errors='ignore'), source)
-    if ext=='.pdf':
-        try:
-            import pdfplumber
-            with pdfplumber.open(io.BytesIO(raw)) as pdf: text='\n'.join(p.extract_text() or '' for p in pdf.pages)
-            return read_text_transactions(text, source)
-        except ImportError:
-            raise ValueError('PDF support needs pdfplumber. Install requirements.txt again.')
-    raise ValueError('Supported inputs: .xlsx, .xlsm, .csv, .txt, .pdf')
+def _pair(cl, vl, free_c, free_v):
+    """[(company index, vendor index)] following the three passes described above."""
+    pairs = []
+    by_key = defaultdict(list)
+    for i in free_c:
+        for k in cl[i]['keys']:
+            by_key[k].append(i)
+    for j in sorted(free_v):
+        cands = [i for k in vl[j]['keys'] for i in by_key.get(k, ())
+                 if i in free_c and _sign(cl[i]['payable']) == _sign(vl[j]['payable'])]
+        if cands:
+            i = min(cands, key=lambda i: abs(cl[i]['payable'] - vl[j]['payable']))
+            pairs.append((i, j))
+            free_c.discard(i)
+            free_v.discard(j)
+    for tolerance in (ZERO, ROUNDING_LIMIT):
+        cands = sorted(
+            (abs(cl[i]['payable'] - vl[j]['payable']), abs((cl[i]['date'] - vl[j]['date']).days), i, j)
+            for i in free_c for j in free_v
+            if cl[i]['kind'] == vl[j]['kind'] and _sign(cl[i]['payable']) == _sign(vl[j]['payable'])
+            and abs(cl[i]['payable'] - vl[j]['payable']) <= tolerance
+            and abs((cl[i]['date'] - vl[j]['date']).days) <= WINDOW_DAYS[vl[j]['kind']])
+        for _, _, i, j in cands:
+            if i in free_c and j in free_v:
+                pairs.append((i, j))
+                free_c.discard(i)
+                free_v.discard(j)
+    return pairs
 
 
-def reconcile_files(account_raw, account_name, vendor_raw, vendor_name, vendor_text='', cutoff=''):
-    account=read_any(account_raw, account_name, '', 'Account Statement')
-    vendor=read_any(vendor_raw or b'', vendor_name, vendor_text, 'Vendor Statement')
-    # Build candidate matching by normalized voucher/invoice reference.
-    vendor_map=defaultdict(list)
-    for j,t in enumerate(vendor):
-        for r in t['refs']: vendor_map[r].append(j)
-    used=set(); matched=[]; unmatched_account=[]; differences=[]
-    for a in account:
-        candidates=[]
-        for r in a['refs']:
-            candidates += [j for j in vendor_map.get(r,[]) if j not in used]
-        if candidates:
-            j=candidates[0]; v=vendor[j]; used.add(j)
-            diff=round(abs(a['amount'])-abs(v['amount']),2)
-            row={'date':a['date'] or v['date'],'reference':a['reference'] or v['reference'],'particulars':a['particulars'] or v['particulars'],'account_amount':abs(a['amount']),'vendor_amount':abs(v['amount']),'difference':diff}
-            matched.append(row)
-            if abs(diff)>0.009: differences.append(row)
-        else:
-            unmatched_account.append(a)
-    unmatched_vendor=[v for j,v in enumerate(vendor) if j not in used]
-    cats={k:[] for k in 'ABCDE'}
-    # A: unmatched payment/receipt journal entries; B: debit notes; C: vendor-side invoices absent in account.
-    for t in unmatched_account:
-        ref=(t['reference']+' '+t['particulars']).upper()
-        if 'DN' in norm(ref) or 'DEBIT NOTE' in ref:
-            cats['B'].append(t)
-        elif any(x in ref for x in ('JMP','PAYMENT','BANK','RTGS','NEFT','RECEIPT')):
-            cats['A'].append(t)
-        else:
-            cats['E'].append(t)
-    for t in unmatched_vendor:
-        ref=(t['reference']+' '+t['particulars']).upper()
-        if any(x in ref for x in ('DN','DEBIT NOTE')): cats['B'].append(t)
-        else: cats['C'].append(t)
-    for d in differences:
-        cats['D'].append({'date':d['date'],'reference':d['reference'],'particulars':f"Account {d['account_amount']:,.2f} vs Vendor {d['vendor_amount']:,.2f}",'amount':d['difference'],'source':'Compared ledgers'})
-    return {'account':account,'vendor':vendor,'matched':matched,'unmatched_account':unmatched_account,'unmatched_vendor':unmatched_vendor,'differences':differences,'categories':cats,'cutoff':cutoff,'account_name':account_name,'vendor_name':vendor_name}
+def reconcile(company, vendor, as_at=None):
+    """company / vendor: results of statements.parse_*; as_at: date the company's books are taken at
+    (default and minimum: the vendor ledger's end date)."""
+    cname, vname = company['company'], vendor['party'] or company['party']
+    short_c = cname.split()[0]
+    cutoff = vendor['to']
+    as_at = max(as_at, cutoff) if as_at else cutoff
+    cl, vl = _entries(company, vendor)
+    in_scope = [i for i, e in enumerate(cl) if e['date'] <= as_at]
+    free_c, free_v = set(in_scope), set(range(len(vl)))
+    pairs = _pair(cl, vl, free_c, free_v)
+    items = []
+
+    def add(cat, when, ref, particulars, amount, label):
+        items.append({'cat': cat, 'date': when, 'ref': ref, 'particulars': particulars, 'amount': amount, 'label': label})
+
+    gap = vendor['opening'] - company['opening']
+    if gap:
+        add('E', company['from'] or vendor['from'], 'OPENING',
+            '%s opening %s vs %s %s' % (vname, _fmt(vendor['opening']), short_c, _fmt(company['opening'])),
+            gap, 'Opening balance difference')
+    for i, j in pairs:
+        c, v = cl[i], vl[j]
+        if c['payable'] != v['payable']:
+            add('D', c['date'], v['doc_no'] or c['ref'],
+                'Party %s vs %s %s' % (_fmt(abs(v['payable'])), short_c, _fmt(abs(c['payable']))),
+                v['payable'] - c['payable'], 'Amount difference')
+    for i in sorted(free_c, key=lambda i: cl[i]['date']):
+        c = cl[i]
+        late = c['date'] > cutoff
+        what = c['description'] if c['kind'] != 'payment' and c['description'] else KIND_NAME[c['kind']]
+        add('E' if late else COMPANY_CAT[c['kind']], c['date'], c['ref'] or c['voucher'], what, -c['payable'],
+            '%s posted in %s on %s, after the vendor ledger ends' % (c['voucher'], short_c, c['date'].strftime('%d-%b-%Y'))
+            if late else '%s in %s not in vendor ledger' % (c['ref'] or c['voucher'], short_c))
+    for j in sorted(free_v, key=lambda j: vl[j]['date']):
+        v = vl[j]
+        add(VENDOR_CAT[v['kind']], v['date'], v['doc_no'], ' '.join(x for x in (v['doc_type'], v['description']) if x),
+            v['payable'], '%s in vendor ledger not in %s' % (v['doc_no'], short_c))
+
+    balance_c = company['opening'] + sum((cl[i]['payable'] for i in in_scope), ZERO)
+    explained = sum((it['amount'] for it in items), ZERO)
+    return {
+        'company': cname, 'party': vname, 'account': company['account'], 'as_at': as_at, 'cutoff': cutoff,
+        'balance_vendor': vendor['closing'], 'balance_company': balance_c,
+        'control': vendor['closing'] - explained - balance_c, 'items': items, 'short_company': short_c,
+        'ignored_after': [e for e in cl if e['date'] > as_at],
+        'counts': {'company': len(in_scope), 'vendor': len(vl), 'matched': len(pairs),
+                   'unmatched_company': len(free_c), 'unmatched_vendor': len(free_v)},
+        'rows': _rows(cl, vl, pairs, free_c, free_v, cutoff),
+    }
+
+
+def _rows(cl, vl, pairs, free_c, free_v, cutoff):
+    """One display row per matched pair / unmatched entry (the dashboard's transaction table)."""
+    out = []
+    for i, j in pairs:
+        c, v = cl[i], vl[j]
+        diff = abs(c['payable']) - abs(v['payable'])
+        out.append({'date': c['date'].isoformat(), 'reference': v['doc_no'] or c['ref'],
+                    'particulars': c['description'] or ' '.join(x for x in (v['doc_type'], v['description']) if x),
+                    'account_amount': float(abs(c['payable'])), 'vendor_amount': float(abs(v['payable'])),
+                    'difference': float(diff), 'status': 'Amount Difference' if diff else 'Matched',
+                    'category': 'D' if diff else '-'})
+    for i in free_c:
+        c = cl[i]
+        late = c['date'] > cutoff
+        out.append({'date': c['date'].isoformat(), 'reference': c['ref'] or c['voucher'],
+                    'particulars': c['description'] or c['voucher'], 'account_amount': float(abs(c['payable'])),
+                    'vendor_amount': None, 'difference': None,
+                    'status': 'Posted After Vendor Ledger' if late else 'Company Ledger Only',
+                    'category': 'E' if late else COMPANY_CAT[c['kind']]})
+    for j in free_v:
+        v = vl[j]
+        out.append({'date': v['date'].isoformat(), 'reference': v['doc_no'],
+                    'particulars': ' '.join(x for x in (v['doc_type'], v['description']) if x),
+                    'account_amount': None, 'vendor_amount': float(abs(v['payable'])), 'difference': None,
+                    'status': 'Vendor Statement Only', 'category': VENDOR_CAT[v['kind']]})
+    out.sort(key=lambda r: r['date'], reverse=True)
+    return out
+
+
+# ------------------------------------------------------------------------------------------- report
+
+BLUE, LIGHT, GREY = '005B9A', 'D9EAF7', 'E7E6E6'
+MONEY = '\\₹\\ #,##0.00;[Red]\\(\\₹\\ #,##0.00\\)'
+SECTIONS = [
+    ('A', 'Payments in {c} not in {p}'),
+    ('B', 'Debit / credit notes not matched'),
+    ('C', 'Invoices not matched'),
+    ('D', 'Amount differences on matched references'),
+    ('E', 'Additional items found on review'),
+]
+
+
+def _bridge_lines(data):
+    """[(label, effect)]: effect > 0 is taken off the vendor's balance (Less), < 0 is added back (Add)."""
+    c, p = data['short_company'], data['party']
+    by = defaultdict(list)
+    for it in data['items']:
+        by[it['cat']].append(it)
+    summary = {'A': 'Payments in %s not in %s' % (c, p), 'B': 'Debit / credit notes not matched',
+               'C': 'Invoices not matched', 'D': 'Net decimal / amount differences',
+               'E': 'Additional items found on review'}
+    lines = []
+    for cat in 'ABCDE':
+        group = by.get(cat, [])
+        if cat == 'E':  # the opening-balance difference always gets its own line, as in the reference workbook
+            lines += [(it['label'], it['amount']) for it in group if it['ref'] == 'OPENING']
+            group = [it for it in group if it['ref'] != 'OPENING']
+        if cat in 'BCE' and len(group) <= 5:  # a few items: one line each, as in the reference workbook
+            lines += [(it['label'], it['amount']) for it in group]
+        elif group:
+            lines.append(('%s (%d)' % (summary[cat], len(group)), sum((it['amount'] for it in group), ZERO)))
+    return [(label, amount) for label, amount in lines if amount]
 
 
 def make_report(data):
-    """Create the same two-sheet, A-E section layout as the supplied sample workbook.
-    Account-specific closing balances are intentionally not fabricated when source
-    statements do not expose a reliable closing-balance field.
-    """
-    wb=Workbook(); ws=wb.active; ws.title='Reconciliation'; audit=wb.create_sheet('Audit Trail')
-    navy='17365D'; blue='D9EAF7'; white='FFFFFF'; thin=Side(style='thin',color='B7C9D6')
-    account_label=os.path.splitext(data['account_name'])[0]
-    vendor_label=os.path.splitext(data['vendor_name'])[0]
-    ws.merge_cells('B2:G2'); ws['B2']='ACCOUNT RECONCILIATION'
-    ws['B2'].font=Font(bold=True,size=16,color=white); ws['B2'].fill=PatternFill('solid',fgColor=navy)
-    ws.merge_cells('B3:G3'); ws['B3']=f"{account_label} vs {vendor_label}"
-    ws['B3'].font=Font(italic=True,color='44546A')
-    summary=[
-        ('Company ledger transactions',len(data['account'])),
-        ('Vendor statement transactions',len(data['vendor'])),
-        ('Matched references',len(data['matched'])),
-        ('A. Payments in company ledger not in vendor statement',len(data['categories']['A'])),
-        ('B. Debit notes / adjustments not matched',len(data['categories']['B'])),
-        ('C. Vendor invoices not found in company ledger',len(data['categories']['C'])),
-        ('D. Decimal / amount differences',len(data['categories']['D'])),
-        ('E. Additional entries requiring review',len(data['categories']['E'])),
-    ]
-    r=5
-    for label,val in summary:
-        ws.cell(r,2,label); ws.cell(r,7,val); r+=1
-    ws.cell(r+1,2,'Control check'); ws.cell(r+1,7,'Review required' if data['unmatched_account'] or data['unmatched_vendor'] or data['differences'] else 'Matched')
-    sections=[
-        (f"A. Payments in {account_label} not in {vendor_label}",'A'),
-        (f"B. Debit note in {account_label} not matched in {vendor_label}",'B'),
-        (f"C. Invoice in {vendor_label} not in {account_label}",'C'),
-        ('D. Decimal differences','D'),
-        ('E. Additional corrections found on recheck','E'),
-    ]
-    row=r+3
-    audit.append(['Source','Date','Reference','Category','Particulars','Amount'])
-    for c in range(1,7):
-        audit.cell(1,c).font=Font(bold=True,color=white); audit.cell(1,c).fill=PatternFill('solid',fgColor=navy)
-    for title,key in sections:
-        ws.merge_cells(start_row=row,start_column=2,end_row=row,end_column=7)
-        cell=ws.cell(row,2,title); cell.font=Font(bold=True,color=white); cell.fill=PatternFill('solid',fgColor=navy); row+=1
-        for c,h in enumerate(['Date','Reference','Particulars',None,None,'Amount'],2):
-            x=ws.cell(row,c,h)
-            if h is not None: x.font=Font(bold=True); x.fill=PatternFill('solid',fgColor=blue); x.border=Border(bottom=thin)
-        row+=1; total=0.0
-        for t in data['categories'][key]:
-            dt=t.get('date'); ref=t.get('reference',''); part=t.get('particulars','')
-            amt=t.get('amount',t.get('difference',0))
-            if key=='D':
-                part=t.get('particulars','')
-                amt=t.get('amount',t.get('difference',0))
-            vals=[dt,ref,part,None,None,amt]
-            for c,v in enumerate(vals,2): ws.cell(row,c,v)
-            total+=float(amt or 0)
-            audit.append([t.get('source','Compared ledgers'),dt,ref,key,part,amt])
-            row+=1
-        ws.cell(row,2,'Total'); ws.cell(row,7,total); ws.cell(row,2).font=Font(bold=True); ws.cell(row,7).font=Font(bold=True); row+=2
-    for col,width in {'A':3,'B':19,'C':25,'D':58,'E':4,'F':4,'G':20}.items(): ws.column_dimensions[col].width=width
-    ws.freeze_panes='B5'; ws.sheet_view.showGridLines=False
-    for rr in ws.iter_rows():
-        for cell in rr:
-            if cell.column==7 and isinstance(cell.value,(int,float)): cell.number_format='#,##0.00;[Red](#,##0.00)'
-            if cell.value is not None: cell.alignment=Alignment(vertical='top',wrap_text=cell.column in (2,3,4))
-    for col,width in {'A':22,'B':14,'C':24,'D':12,'E':58,'F':18}.items(): audit.column_dimensions[col].width=width
-    audit.freeze_panes='A2'; audit.auto_filter.ref=f'A1:F{audit.max_row}'; audit.sheet_view.showGridLines=False
-    for rr in audit.iter_rows(min_row=2):
-        for cell in rr:
-            if cell.column==2 and isinstance(cell.value,(datetime,date)): cell.number_format='dd-mmm-yyyy'
-            if cell.column==6 and isinstance(cell.value,(int,float)): cell.number_format='#,##0.00;[Red](#,##0.00)'
-    out=io.BytesIO(); wb.save(out); out.seek(0); return out
+    """Same two-sheet layout as the reference workbook: balance bridge, sections A-E, Audit Trail."""
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+
+    wb = Workbook()
+    ws, audit = wb.active, wb.create_sheet('Audit Trail')
+    ws.title = 'Reconciliation'
+    fill = lambda rgb: PatternFill('solid', fgColor=rgb)
+    c, p = data['short_company'], data['party']
+
+    def band(row, text, rgb=BLUE, font_color='FFFFFF', value=None):
+        ws.merge_cells('B%d:F%d' % (row, row))
+        ws.cell(row, 2, text).font = Font(bold=True, color=font_color)
+        for col in range(2, 8):
+            ws.cell(row, col).fill = fill(rgb)
+        if value is not None:
+            ws.cell(row, 7, value).number_format = MONEY
+            ws.cell(row, 7).font = Font(bold=True, color=font_color)
+
+    ws.merge_cells('B2:G2')
+    ws['B2'] = 'ACCOUNT RECONCILIATION'
+    ws['B2'].font, ws['B2'].fill = Font(bold=True, size=16, color='FFFFFF'), fill(BLUE)
+    ws.merge_cells('B3:G3')
+    ws['B3'] = '%s vs %s as at %s' % (data['company'], p, data['as_at'].strftime('%d %B %Y'))
+    ws['B3'].font, ws['B3'].fill = Font(bold=True), fill(LIGHT)
+
+    row = first = 5
+    band(row, 'Balance as per %s ledger (available to %s)' % (p, data['cutoff'].strftime('%d-%b-%Y')),
+         value=data['balance_vendor'])
+    less, add = [], []
+    for label, amount in _bridge_lines(data):
+        row += 1
+        ws.cell(row, 2, ('Less: ' if amount > 0 else 'Add: ') + label).font = Font(bold=True)
+        ws.cell(row, 7, abs(amount)).number_format = MONEY
+        (less if amount > 0 else add).append(row)
+    row += 1
+    band(row, 'Balance as per %s books of account' % c, value=data['balance_company'])
+    books = row
+    row += 2
+    band(row, 'Control check', GREY, '000000',
+         '=G%d%s%s-G%d' % (first, ''.join('-G%d' % r for r in less), ''.join('+G%d' % r for r in add), books))
+    if data['ignored_after']:
+        row += 1
+        ws.cell(row, 2, '%d %s entries dated after %s are outside this reconciliation.' % (
+            len(data['ignored_after']), c, data['as_at'].strftime('%d-%b-%Y'))).font = Font(italic=True, color='808080')
+
+    audit.append(['Source', 'Date', 'Reference', 'Category', 'Particulars', 'Amount'])
+    for col in range(1, 7):
+        audit.cell(1, col).font, audit.cell(1, col).fill = Font(bold=True, color='FFFFFF'), fill(BLUE)
+    row += 2
+    for cat, title in SECTIONS:
+        band(row, '%s. %s' % (cat, title.format(c=c, p=p)))
+        row += 1
+        for col, head in ((2, 'Date'), (3, 'Reference'), (4, 'Particulars'), (7, 'Amount')):
+            ws.cell(row, col, head)
+        for col in range(2, 8):
+            ws.cell(row, col).fill, ws.cell(row, col).font = fill(LIGHT), Font(bold=True)
+        start = row + 1
+        for it in (i for i in data['items'] if i['cat'] == cat):
+            row += 1
+            ws.cell(row, 2, it['date']).number_format = 'dd\\-mmm\\-yyyy'
+            ws.cell(row, 3, it['ref'])
+            ws.cell(row, 4, it['particulars']).alignment = Alignment(wrap_text=True, vertical='top')
+            ws.cell(row, 7, it['amount']).number_format = MONEY
+            audit.append(['Compared ledgers', it['date'], it['ref'], cat, it['particulars'], it['amount']])
+        row += 1
+        band(row, 'Total', GREY, '000000', '=SUM(G%d:G%d)' % (start, row - 1) if row > start else 0)
+        row += 2
+    for col, width in {'A': 3, 'B': 17, 'C': 24, 'D': 56, 'E': 8, 'F': 8, 'G': 20}.items():
+        ws.column_dimensions[col].width = width
+    ws.freeze_panes, ws.sheet_view.showGridLines = 'B5', False
+    for col, width in {'A': 18, 'B': 14, 'C': 24, 'D': 10, 'E': 56, 'F': 18}.items():
+        audit.column_dimensions[col].width = width
+    audit.freeze_panes, audit.sheet_view.showGridLines = 'A2', False
+    audit.auto_filter.ref = 'A1:F%d' % max(audit.max_row, 2)
+    for r in audit.iter_rows(min_row=2):
+        r[1].number_format, r[5].number_format = 'dd\\-mmm\\-yyyy', MONEY
+    out = io.BytesIO()
+    wb.save(out)
+    out.seek(0)
+    return out
