@@ -100,12 +100,12 @@ def pay_summary(days, salary, divide_days, hours_per_day, multiplier):
 
 
 # ---------- roster ----------
-def roster(s, company_id, client_company_id=None, today=None):
+def roster(s, company_id, client_company_id=None, today=None, company_name=None):
     """Workers to mark today: remark Working (Left and On Leave are skipped), oldest first.
     client_company_id=None means every client company."""
     today = today or now_ist().date()
     out = []
-    for w in reversed(worker_records(s, company_id, today)):
+    for w in reversed(worker_records(s, company_id, today, company_name=company_name)):
         v = w["values"]
         if v["remark"] != "Working" or (client_company_id and w["client_company_id"] != client_company_id):
             continue

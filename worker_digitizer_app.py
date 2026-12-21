@@ -8,6 +8,7 @@ import csv
 import io
 import math
 import re
+import sys
 import tempfile
 import threading
 from datetime import date
@@ -15,10 +16,8 @@ from pathlib import Path
 
 from flask import Flask, Request, Response, abort, g, redirect, render_template, request, send_file, url_for
 from sqlalchemy import case, func
-from sqlalchemy.exc import IntegrityError
 
 from wd_core import attendance as A
-from wd_core import companies as C
 from wd_core import db, drafts, postprocess
 from wd_core import validators as V
 from wd_core.config import (EXTRA_WORDS, FIELD_BY_KEY, FIELDS, MANUAL_ONLY, MARITAL_OPTIONS, REMARKS, SLOTS,
@@ -34,7 +33,7 @@ SLOT_LABELS = {"form": "BIO-DATA form (handwritten)", "aadhaar": "Aadhaar (front
                "bank": "Cheque or passbook", "photo": "Worker photo"}
 SOURCE_SLOT = {"aadhaar": "aadhaar", "aadhaar_back": "aadhaar", "pan": "pan", "cheque": "bank", "form": "form"}
 TABS = [("upload", "Upload"), ("review", "Review"), ("workers", "Workers"), ("attendance", "Attendance"),
-        ("accuracy", "Accuracy"), ("companies", "Settings")]
+        ("accuracy", "Accuracy"), ("settings", "Settings")]
 BUSY = "Another document is being read right now. Please try again in a minute. Nothing was lost."
 
 ocr_lock = threading.Lock()   # one OCR job at a time: the host shares 3 CPUs and 3 GB between all sites
@@ -139,24 +138,40 @@ def to_int(value):
         return None
 
 
-def companies_query():
-    return g.db.query(db.ClientCompany).filter_by(company_id=g.cid)
+def portal_companies():
+    """The client's companies from the portal, active and inactive: asked for at most once per request and kept
+    only in g, so an admin's change shows on the next request. A portal without the function means none."""
+    if "sub_companies" not in g:
+        fetch = request.environ.get("portal.sub_companies")
+        found = []
+        if fetch:
+            try:
+                found = [c for c in fetch(include_inactive=True) if isinstance(c, dict) and "id" in c]
+            except Exception as e:   # the list is for dropdowns: log it, and carry on with none
+                print(f"worker-digitizer: portal.sub_companies failed: {type(e).__name__}", file=sys.stderr)
+        g.sub_companies = found
+    return g.sub_companies
 
 
 def active_companies():
-    return companies_query().filter_by(active=True).order_by(db.ClientCompany.name_key).all()
+    return sorted((c for c in portal_companies() if c.get("active", True)), key=lambda c: c["name"].casefold())
 
 
-def find_company(company_id):
-    return companies_query().filter_by(id=company_id).first() if company_id else None
+def active_company(company_id):
+    """The active company with this id, or None. The form's number is never trusted on its own."""
+    return next((c for c in active_companies() if c["id"] == company_id), None) if company_id else None
 
 
-def own_company(company_id):
-    return find_company(company_id) or abort(404)
+def company_name(company_id):
+    """The name to show for a saved worker: inactive companies still show, a vanished one reads Unknown."""
+    if not company_id:
+        return ""
+    found = next((c for c in portal_companies() if c["id"] == company_id), None)
+    return found["name"] if found else "Unknown company"
 
 
 def own_worker(worker_id):
-    found = db.worker_records(g.db, g.cid, today(), worker_id)
+    found = db.worker_records(g.db, g.cid, today(), worker_id, company_name)
     return found[0] if found else abort(404)
 
 
@@ -183,18 +198,18 @@ def upload():
 @app.post("/upload")
 def upload_read():
     drafts.sweep(tmp_root())
-    company = find_company(to_int(request.form.get("client_company_id")))
-    if company is None or not company.active:
+    company = active_company(to_int(request.form.get("client_company_id")))
+    if company is None:
         return upload_page("Choose the company first.", status=422)
     files = {s: [f for f in request.files.getlist(s) if f.filename] for s in SLOTS}
     count = sum(len(v) for v in files.values())
     if not count:
         return upload_page("Add at least one document first. To type everything by hand, open Review and "
-                           "start a blank record.", company.id, 422)
+                           "start a blank record.", company["id"], 422)
     if count > MAX_FILES:
-        return upload_page(f"Add at most {MAX_FILES} pictures at a time.", company.id, 422)
+        return upload_page(f"Add at most {MAX_FILES} pictures at a time.", company["id"], 422)
     if not ocr_lock.acquire(blocking=False):
-        return upload_page(BUSY, company.id, 503)
+        return upload_page(BUSY, company["id"], 503)
     try:
         drafts.discard(tmp_root(), g.cid, g.uid)   # nothing from the previous worker may carry over
         folder = drafts.new(tmp_root(), g.cid, g.uid)
@@ -205,7 +220,7 @@ def upload_read():
             if not ocr.available():
                 warnings.append("Automatic reading is not working on the server. Type the values by hand.")
             result = pipeline.process(paths)
-            drafts.store(folder, result, paths, warnings, {"client_company_id": company.id})
+            drafts.store(folder, result, paths, warnings, {"client_company_id": company["id"]})
         finally:
             ocr.forget()
     finally:
@@ -255,9 +270,6 @@ def review_page(data, errors=None, field_errors=None, duplicate=None, status=200
     values, same = current_values(data)
     chosen = to_int(data["edits"].get("client_company_id"))
     options = active_companies()
-    original = find_company(data.get("company", chosen))
-    if original and not original.active:
-        options.append(original)   # deactivated after the upload: keep it selectable for this one record
     required = {k for k, *_ in FIELDS if FIELD_BY_KEY[k]["required"]} | {"company"}
     order = [k for k, *_ in FIELDS if k not in MANUAL_ONLY + ["temp_address", "company"]]
     order.insert(order.index("permanent_address") + 1, "temp_address")
@@ -352,8 +364,6 @@ def review_save():
                                     "check the new one."), 409
     if typed["_same_addr"]:
         typed["temp_address"] = typed.get("permanent_address", "")
-    # the company chosen at upload, kept in the draft: it stays allowed even if it is deactivated meanwhile
-    data.setdefault("company", to_int(data["edits"].get("client_company_id")))
     data["edits"] = typed
     photo_error = keep_photo(folder, data)
     drafts.write(folder, data)
@@ -388,8 +398,8 @@ def review_save():
     if final["marital_status"]["value"] not in [""] + MARITAL_OPTIONS:
         field_errors["marital_status"] = "Choose from the list."
     final["remark"]["value"] = effective_remark(final["remark"]["value"], final["end_date"]["value"], today())
-    company = find_company(typed["client_company_id"])   # only this portal company's rows can be found
-    if company is None or (not company.active and company.id != data["company"]):
+    company = active_company(typed["client_company_id"])   # must be on the portal's active list
+    if company is None:
         field_errors["company"] = "Choose a company."
 
     errors = []
@@ -406,7 +416,7 @@ def review_save():
     if errors:
         return review_page(data, errors, field_errors, duplicate, 422)
 
-    worker = db.Worker(company_id=g.cid, client_company_id=company.id, consent=True)
+    worker = db.Worker(company_id=g.cid, client_company_id=company["id"], consent=True)
     g.db.add(worker)
     g.db.flush()
     if data["photo"] and (folder / data["photo"]["file"]).is_file():
@@ -436,7 +446,7 @@ def review_save():
 # ---------- workers ----------
 def filtered_workers():
     """shortcut: filters in Python over one company's workers; move into SQL if a company passes a few thousand."""
-    records = db.worker_records(g.db, g.cid, today())
+    records = db.worker_records(g.db, g.cid, today(), company_name=company_name)
     total = len(records)
     for r in records:
         r["incomplete"] = any(FIELD_BY_KEY[k]["required"] and not r["values"].get(k) for k, *_ in FIELDS)
@@ -562,77 +572,10 @@ def worker_remark(worker_id):
     return redirect(url_for("worker", worker_id=worker_id, saved=1), 303)
 
 
-# ---------- client companies ----------
-@app.get("/companies")
-def companies():
-    q = request.args.get("q", "").strip()
-    items = companies_query().order_by(db.ClientCompany.name_key).all()
-    if q:
-        items = [c for c in items if q.lower() in " ".join(getattr(c, k) or "" for k, *_ in C.FIELDS).lower()]
-    shown, page, pages = paged(items)
-    return render_template("companies.html", tab="companies", items=shown, found=len(items), q=q, page=page,
-                           pages=pages, saved=request.args.get("saved"))
-
-
-def company_form(company, values, errors, status=200):
-    return render_template("company_form.html", tab="companies", company=company, v=values, errors=errors,
-                           fields=C.FIELDS, countries=C.COUNTRIES, states=C.STATES,
-                           territories=C.UNION_TERRITORIES), status
-
-
-def save_company(company):
-    values, errors = C.validate(request.form)
-    key = values["name"].casefold()
-    clash = companies_query().filter(db.ClientCompany.name_key == key)
-    if company is not None:
-        clash = clash.filter(db.ClientCompany.id != company.id)
-    taken = "You already have a company with this name."
-    if "name" not in errors and clash.first():
-        errors["name"] = taken
-    if errors:
-        return company_form(company, values, errors, 422)
-    row = company
-    if row is None:
-        row = db.ClientCompany(company_id=g.cid)
-        g.db.add(row)
-    for k, v in values.items():
-        setattr(row, k, v)
-    row.name_key = key
-    try:
-        g.db.commit()
-    except IntegrityError:   # saved a moment ago in another tab, or the database sees the two names as equal
-        g.db.rollback()
-        return company_form(company, values, {"name": taken}, 422)
-    return redirect(url_for("companies", saved=1), 303)
-
-
-@app.route("/companies/new", methods=["GET", "POST"])
-def company_new():
-    if request.method == "POST":
-        return save_company(None)
-    return company_form(None, {"country": "India"}, {})
-
-
-@app.route("/companies/<int:client_id>/edit", methods=["GET", "POST"])
-def company_edit(client_id):
-    company = own_company(client_id)
-    if request.method == "POST":
-        return save_company(company)
-    return company_form(company, {k: getattr(company, k) for k, *_ in C.FIELDS}, {})
-
-
-@app.post("/companies/<int:client_id>/active")
-def company_active(client_id):
-    company = own_company(client_id)   # there is no delete: old workers keep their company
-    company.active = request.form.get("active") == "1"
-    g.db.commit()
-    return redirect(url_for("companies", saved=1), 303)
-
-
 @app.get("/settings")
 def settings():
     own = own_words()
-    return render_template("settings.html", tab="companies", words=load_dictionaries(), own=own)
+    return render_template("settings.html", tab="settings", words=load_dictionaries(), own=own)
 
 
 # ---------- attendance ----------
@@ -640,7 +583,7 @@ def settings():
 def attendance():
     day = today()
     client = request.args.get("client", type=int)
-    shown, page, pages = paged(A.roster(g.db, g.cid, client, day))
+    shown, page, pages = paged(A.roster(g.db, g.cid, client, day, company_name=company_name))
     rows = []
     now = A.now_ist()
     for w in shown:

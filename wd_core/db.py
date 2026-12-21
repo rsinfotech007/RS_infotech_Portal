@@ -1,5 +1,6 @@
 """Tables on the portal's shared engine. Every table starts with PREFIX and carries company_id (the PORTAL
-company, our paying client). client_company_id is a business that portal company added inside this app.
+company, our paying client). client_company_id is the id of one of that client's companies, kept by the portal
+(plain number: no table of ours holds them).
 Types are MariaDB-safe: every String has a length. Corrections never store personal values."""
 import threading
 import weakref
@@ -27,32 +28,12 @@ def _worker(**kw):
     return Column(Integer, ForeignKey(PREFIX + "workers.id"), nullable=False, **kw)
 
 
-class ClientCompany(Base):
-    __tablename__ = PREFIX + "client_companies"
-    __table_args__ = (UniqueConstraint("company_id", "name_key", name=PREFIX + "company_name"), OPTS)
-    id = _id()
-    company_id = _company()
-    name = Column(String(80), nullable=False)
-    name_key = Column(String(160), nullable=False)   # casefolded name: unique in any letter case on any database
-    gst_number = Column(String(20), nullable=False, default="", server_default="")
-    address_line1 = Column(String(120), nullable=False)
-    address_line2 = Column(String(120), nullable=False, default="")
-    city = Column(String(60), nullable=False)
-    state = Column(String(80), nullable=False)
-    country = Column(String(80), nullable=False, default="India")
-    contact_person = Column(String(80), nullable=False)
-    contact_phone = Column(String(20), nullable=False)
-    email = Column(String(120), nullable=False)
-    active = Column(Boolean, nullable=False, default=True)
-    created_at = Column(DateTime, nullable=False, default=datetime.utcnow)
-
-
 class Worker(Base):
     __tablename__ = PREFIX + "workers"
     __table_args__ = OPTS
     id = _id()
     company_id = _company()
-    client_company_id = Column(Integer, ForeignKey(PREFIX + "client_companies.id"), nullable=True, index=True)
+    client_company_id = Column(Integer, nullable=True, index=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     consent = Column(Boolean, default=False)
 
@@ -135,7 +116,6 @@ _lock = threading.Lock()
 
 # columns added after a table's first release: create_all never adds them to an existing table
 NEW_COLUMNS = {
-    ClientCompany.__tablename__: {"gst_number": "VARCHAR(20) NOT NULL DEFAULT ''"},
     Attendance.__tablename__: {"shifts": "INTEGER NULL", "in2_time": "DATETIME NULL", "out2_time": "DATETIME NULL"},
 }
 
@@ -167,14 +147,13 @@ def session(engine):
     return Session(engine)
 
 
-def worker_records(s, company_id, today, worker_id=None):
+def worker_records(s, company_id, today, worker_id=None, company_name=None):
     """This company's workers, newest first: [{id, client_company_id, company, values, status}].
-    company is the client company's current name; a Remark past its end date reads Left."""
+    company_name: function id -> the name to show (the portal's list); a Remark past its end date reads Left."""
     wq = s.query(Worker).filter_by(company_id=company_id)
     fq = s.query(FieldValue).filter_by(company_id=company_id)
     if worker_id is not None:
         wq, fq = wq.filter_by(id=worker_id), fq.filter_by(worker_id=worker_id)
-    names = dict(s.query(ClientCompany.id, ClientCompany.name).filter_by(company_id=company_id))
     values, status = {}, {}
     for fv in fq:
         values.setdefault(fv.worker_id, {})[fv.field] = fv.value or ""
@@ -182,7 +161,7 @@ def worker_records(s, company_id, today, worker_id=None):
     out = []
     for w in wq.order_by(Worker.id.desc()):
         v = values.get(w.id, {})
-        v["company"] = names.get(w.client_company_id, "")
+        v["company"] = company_name(w.client_company_id) if company_name else ""
         v["remark"] = effective_remark(v.get("remark"), v.get("end_date"), today)
         out.append({"id": w.id, "client_company_id": w.client_company_id, "company": v["company"],
                     "values": v, "status": status.get(w.id, {})})

@@ -8,11 +8,7 @@
   <a href="{{ url_for('review') }}">Continue checking it</a></p>{% endif %}
 
 {% if not companies %}
-<div class="card">
-  <h2>Add a company first</h2>
-  <p>Every worker belongs to a company you supply workers to. You have none yet.</p>
-  <p><a class="btn primary" href="{{ url_for('company_new') }}">Add your first company</a></p>
-</div>
+<div class="card"><p>No companies have been added for your account yet. Please ask RS Infotech to add them.</p></div>
 {% else %}
 <form method="post" action="{{ url_for('upload_read') }}" enctype="multipart/form-data" data-wait="Reading the documents. This can take a minute.">
   <div class="card">

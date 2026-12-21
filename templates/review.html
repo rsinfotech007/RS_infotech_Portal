@@ -56,7 +56,7 @@
       {% for c in companies %}<option value="{{ c.id }}"{% if c.id == chosen %} selected{% endif %}>{{ c.name }}</option>{% endfor %}
     </select>
     {% if company_error %}<p class="error">{{ company_error }}</p>{% endif %}
-    {% else %}<p>You have no companies yet. <a href="{{ url_for('company_new') }}">Add your first company</a></p>{% endif %}
+    {% else %}<p>No companies have been added for your account yet. Please ask RS Infotech to add them.</p>{% endif %}
   </div>
 
   {% if groups.fix %}<section><h2 class="head">Needs your attention ({{ groups.fix|length }})</h2><div class="card">{% for k in groups.fix %}{{ field(k) }}{% endfor %}</div></section>{% endif %}

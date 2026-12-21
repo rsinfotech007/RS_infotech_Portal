@@ -2,7 +2,6 @@
 {% block title %}Word lists{% endblock %}
 {% block body %}
 <h1>Settings</h1>
-<nav class="sub" aria-label="Settings"><a href="{{ url_for('companies') }}">Companies</a><a href="{{ url_for('settings') }}" aria-current="page">Word lists</a></nav>
 <p>The app matches handwriting against these words. Add new ones with "Remember this" on the Review page.</p>
 {% for name, values in words.items() %}
 <section><h2 class="head">{{ name|capitalize }} ({{ values|length }})</h2>

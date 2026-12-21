@@ -6,9 +6,7 @@ about each value, and the person confirms or fixes them before saving. All readi
 API, no cloud OCR, no outside network call.
 
 ## What it does
-- **Companies** (under Settings): the businesses you supply workers to, with GST number (optional, checked for
-  Indian companies), address and contact. Names are unique.
-  A company can be deactivated but not deleted, so old worker records keep it.
+- **Companies** are managed by RS Infotech in the portal; this app only offers them in its lists.
 - **Upload**: choose the company first, then add pictures (JPG, PNG or WebP; at most 10 pictures and 20 MB a time).
 - **Review**: values to check come first, with the handwritten line or the source document beside them. Required:
   the company, the fields printed on the form, and the worker's permission.

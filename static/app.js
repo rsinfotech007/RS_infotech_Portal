@@ -74,17 +74,6 @@
     sync();
   });
 
-  // Company form: India has a list of states, other countries a text box.
-  all("[data-country]").forEach(function (country) {
-    country.addEventListener("change", function () {
-      var india = country.value === "India";
-      all("[data-state]").forEach(function (el) {
-        var on = (el.dataset.state === "india") === india;
-        el.hidden = el.disabled = !on;
-      });
-    });
-  });
-
   all("[data-preview]").forEach(function (input) {
     input.addEventListener("change", function () {
       var img = document.getElementById(input.dataset.preview);

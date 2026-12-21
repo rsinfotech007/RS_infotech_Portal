@@ -101,11 +101,6 @@ th { position: sticky; top: 0; background: var(--tint); color: var(--dark); whit
 tbody tr:nth-child(even) { background: var(--zebra); }
 tbody tr:hover, tbody tr:focus-within { background: var(--tint); }
 td select { min-width: 8rem; }
-main.broad { max-width: 1700px; }
-table.dense { font-size: .92rem; }
-table.dense th, table.dense td { padding-left: .4rem; padding-right: .4rem; }
-table.dense button, table.dense .btn { padding-left: .55rem; padding-right: .55rem; }
-@media (min-width: 701px) { table.dense td:last-child { white-space: nowrap; } }
 .pager { display: flex; align-items: center; justify-content: center; gap: 1rem; margin: 1rem 0; }
 
 .who { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; }

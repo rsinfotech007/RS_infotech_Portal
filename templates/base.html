@@ -11,7 +11,7 @@
 <nav class="tabs" aria-label="Sections">
 {% for endpoint, name in tabs %}<a href="{{ url_for(endpoint) }}"{% if tab == endpoint %} aria-current="page"{% endif %}>{{ name }}</a>{% endfor %}
 </nav>
-<main id="main" class="{% block width %}{% endblock %}">
+<main id="main">
 <p class="back"><a href="{{ apps_url }}">Back to my apps</a></p>
 <noscript><p class="notice bad">Turn on JavaScript to save changes.</p></noscript>
 {% block body %}{% endblock %}

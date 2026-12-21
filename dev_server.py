@@ -11,6 +11,24 @@ from wd_core.db import PREFIX
 from worker_digitizer_app import application
 
 MOUNT = "/worker-digitizer"
+SAMPLE_COMPANIES = [   # what the portal's sub_companies function would return for this client: made-up
+    {"id": 1, "name": "Sample Engineering Works", "gst_number": "", "address_line1": "1 Sample Road", "address_line2": "",
+     "city": "Pune", "state": "Maharashtra", "country": "India", "contact_person": "A Sample",
+     "contact_phone": "9000000001", "email": "one@example.com", "active": True},
+    {"id": 2, "name": "Sample Packaging Ltd", "gst_number": "", "address_line1": "2 Sample Lane", "address_line2": "",
+     "city": "Nashik", "state": "Maharashtra", "country": "India", "contact_person": "B Sample",
+     "contact_phone": "9000000002", "email": "two@example.com", "active": True},
+    {"id": 3, "name": "Sample Old Traders (closed)", "gst_number": "", "address_line1": "3 Sample Street",
+     "address_line2": "", "city": "Surat", "state": "Gujarat", "country": "India", "contact_person": "C Sample",
+     "contact_phone": "9000000003", "email": "three@example.com", "active": False},
+]
+
+
+def sub_companies(include_inactive=False):
+    rows = sorted(SAMPLE_COMPANIES, key=lambda c: c["name"].casefold())
+    return [dict(c) for c in rows if include_inactive or c["active"]]
+
+
 (Path(__file__).parent / "tmp").mkdir(exist_ok=True)
 engine = create_engine(os.environ.get("DEV_DB_URL", f"sqlite:///{Path(__file__).parent / 'tmp' / 'dev.db'}"))
 
@@ -27,7 +45,7 @@ def portal(environ, start_response):
         "SCRIPT_NAME": MOUNT, "PATH_INFO": path[len(MOUNT):] or "/",
         "portal.user": {"id": int(os.environ.get("DEV_USER_ID", 1)), "username": "developer",
                         "company_id": int(os.environ.get("DEV_COMPANY_ID", 1)), "role": "user"},
-        "portal.engine": engine, "portal.db_prefix": PREFIX})
+        "portal.engine": engine, "portal.db_prefix": PREFIX, "portal.sub_companies": sub_companies})
     return application(environ, start_response)
 
 

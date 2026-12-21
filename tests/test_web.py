@@ -1,4 +1,4 @@
-"""Flask test-client tests: tenant isolation, portal contract, companies, upload, review, workers, attendance."""
+"""Flask test-client tests: tenant isolation, portal contract, company list, upload, review, workers, attendance."""
 import io
 import subprocess
 import sys
@@ -9,7 +9,7 @@ import pytest
 
 import synthetic
 import worker_digitizer_app as web
-from conftest import add_company, add_worker
+from conftest import PORTAL_CALLS, add_company, add_worker, set_active
 from wd_core import attendance as A, db, drafts
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -41,7 +41,7 @@ def urls(ids):
         if rule.endpoint == "static":
             continue
         for method in sorted(rule.methods - {"HEAD", "OPTIONS"}):
-            actions = ["in", "out", "clear", "state"] if "action" in rule.arguments else [None]
+            actions = ["in", "out", "clear", "state", "shifts", "lastout"] if "action" in rule.arguments else [None]
             for action in actions:
                 values = {k: ids[k] for k in rule.arguments if k in ids}
                 if action:
@@ -49,11 +49,6 @@ def urls(ids):
                 if "name" in rule.arguments:
                     values["name"] = "form_1.jpg"
                 yield method, adapter.build(rule.endpoint, values, method=method), rule.arguments
-
-
-COMPANY = {"name": "Acme Works", "address_line1": "1 Road", "address_line2": "", "city": "Pune",
-           "state": "Maharashtra", "country": "India", "contact_person": "R Shah", "contact_phone": "+91 98765 43210",
-           "email": "hr@acme.co"}
 
 
 # ---------- tenants and the portal contract ----------
@@ -65,14 +60,13 @@ def test_another_portal_company_gets_404_on_every_record_url(engine, make_client
     for method, url, args in urls({"worker_id": worker, "client_id": client_company}):
         if args & {"worker_id", "client_id"}:
             tried += 1
-            r = outsider.open(url, method=method, data={**COMPANY, "active": "0", "state": "Working"})
+            r = outsider.open(url, method=method, data={"remark": "Left", "active": "0"})
             assert r.status_code == 404, (method, url, r.status_code)
-    assert tried >= 11
-    for url in ("/", "/workers", "/workers?q=Hidden", "/workers.csv?reveal=1", "/companies", "/attendance",
+    assert tried >= 16
+    for url in ("/", "/workers", "/workers?q=Hidden", "/workers.csv?reveal=1", "/attendance",
                 "/accuracy", "/review", f"/attendance?client={client_company}"):
         body = text(outsider.get(url))
         assert "Hidden Person" not in body and "Secret Ltd" not in body, url
-    assert query(engine, db.ClientCompany, id=client_company)[0].active is True
     assert query(engine, db.Attendance) == []
 
 
@@ -85,8 +79,8 @@ def test_no_company_is_forbidden_everywhere_and_no_portal_user_is_an_error(make_
 
 def test_posts_need_the_x_requested_with_header(make_client, engine):
     plain = make_client(header=False)
-    assert plain.post("/companies/new", data=COMPANY).status_code == 403
-    assert query(engine, db.ClientCompany) == []
+    assert plain.post("/review/blank").status_code == 403
+    assert not web.app.config["TMP_DIR"].exists() or not list(web.app.config["TMP_DIR"].iterdir())
 
 
 def test_no_response_sets_a_cookie(engine, make_client):
@@ -94,7 +88,7 @@ def test_no_response_sets_a_cookie(engine, make_client):
     worker = add_worker(engine, client_company_id=client_company)
     c = make_client()
     for method, url, _ in urls({"worker_id": worker, "client_id": client_company}):
-        r = c.open(url, method=method, data=COMPANY)
+        r = c.open(url, method=method, data={})
         assert "Set-Cookie" not in r.headers, url
     assert "Set-Cookie" not in c.get("/static/app.css").headers
 
@@ -113,56 +107,16 @@ def test_importing_the_app_loads_no_heavy_library():
     assert done.returncode == 0, done.stderr
 
 
-# ---------- client companies ----------
-def test_add_company_normalises_the_phone_and_starts_empty(engine, make_client):
-    c = make_client()
-    assert "No companies yet" in text(c.get("/companies"))
-    assert c.post("/companies/new", data=COMPANY).status_code == 303
-    saved = query(engine, db.ClientCompany)[0]
-    assert saved.company_id == 1 and saved.contact_phone == "9876543210" and saved.active
 
 
-def test_india_requires_a_listed_state_and_other_countries_take_free_text(engine, make_client):
-    c = make_client()
-    r = c.post("/companies/new", data={**COMPANY, "state": "Atlantis"})
-    assert r.status_code == 422 and "Choose a state or union territory" in text(r)
-    assert c.post("/companies/new", data={**COMPANY, "name": "Abroad", "country": "Nepal", "state": "Bagmati Zone",
-                                          "contact_phone": "+977 1 4412345"}).status_code == 303
-    assert query(engine, db.ClientCompany)[0].state == "Bagmati Zone"
 
 
-@pytest.mark.parametrize("field,value", [("name", "A"), ("name", "x" * 81), ("contact_phone", "1234567890"),
-                                         ("email", "someone"), ("email", "a@@b.co"), ("city", ""), ("country", "Narnia")])
-def test_company_fields_are_validated(make_client, field, value):
-    r = make_client().post("/companies/new", data={**COMPANY, field: value})
-    assert r.status_code == 422 and 'class="error"' in text(r)
 
 
-def test_duplicate_company_name_is_rejected_in_any_case_per_portal_company(engine, make_client):
-    c = make_client()
-    c.post("/companies/new", data=COMPANY)
-    r = c.post("/companies/new", data={**COMPANY, "name": "  ACME   works "})
-    assert r.status_code == 422 and "already have a company" in text(r)
-    assert make_client(company_id=2).post("/companies/new", data=COMPANY).status_code == 303
-    assert len(query(engine, db.ClientCompany)) == 2
 
 
-def test_upload_with_no_company_offers_to_add_one(make_client):
-    body = text(make_client().get("/"))
-    assert "Add your first company" in body and 'type="file"' not in body
 
 
-def test_deactivated_companies_leave_the_dropdowns_but_stay_on_workers(engine, make_client):
-    gone, kept = add_company(engine, name="Gone Co"), add_company(engine, name="Kept Co")
-    worker = add_worker(engine, client_company_id=gone)
-    c = make_client()
-    assert c.post(f"/companies/{gone}/active", data={"active": "0"}).status_code == 303
-    for url in ("/", "/attendance", "/workers"):
-        assert f'<option value="{gone}"' not in text(c.get(url)), url
-    assert f'<option value="{kept}"' in text(c.get("/"))
-    assert "Gone Co" in text(c.get(f"/workers/{worker}"))
-    r = c.post("/upload", data={"client_company_id": str(gone)})
-    assert r.status_code == 422 and "Choose the company first" in text(r)
 
 
 # ---------- upload and review ----------
@@ -263,7 +217,7 @@ def test_only_one_ocr_job_at_a_time(engine, make_client):
 
 def test_too_large_a_request_is_refused(make_client, monkeypatch):
     monkeypatch.setitem(web.app.config, "MAX_CONTENT_LENGTH", 100)
-    assert make_client().post("/companies/new", data={"name": "x" * 500}).status_code == 413
+    assert make_client().post("/upload", data={"name": "x" * 500}).status_code == 413
 
 
 # ---------- workers ----------
@@ -344,25 +298,8 @@ def test_accuracy_counts_only_this_company(engine, make_client):
     assert "50%" in page and "pan/ocr" not in page
 
 
-def test_india_list_is_complete():
-    from wd_core import companies
-    assert len(companies.STATES) == 28 and len(companies.UNION_TERRITORIES) == 8
-    assert len(set(companies.COUNTRIES)) == len(companies.COUNTRIES) >= 195
 
 
-def test_company_deactivated_after_upload_can_still_be_saved(engine, make_client):
-    mine, closed = add_company(engine), add_company(engine, name="Closed Co", active=False)
-    c = make_client()
-    draft = start_blank(c)
-    folder = web.app.config["TMP_DIR"] / draft
-    drafts.blank(folder, {"client_company_id": mine})                       # as after an upload for `mine`
-    c.post(f"/companies/{mine}/active", data={"active": "0"})
-    r = c.post("/review/save", data={**record(), "draft": draft, "client_company_id": str(closed)})
-    assert r.status_code == 422 and "Choose a company" in text(r)           # some other closed company: no
-    r = c.post("/review/save", data={**record(), "draft": draft, "client_company_id": str(mine)})
-    assert r.status_code == 303, text(r)
-    r = c.post(f"/companies/{mine}/edit", data={**COMPANY, "name": "closed co"})
-    assert r.status_code == 422 and f'action="/companies/{mine}/edit"' in text(r)
 
 
 def test_attendance_company_filter_and_a_month_without_salary(engine, make_client, clock):
@@ -398,32 +335,8 @@ def test_a_passed_end_date_is_not_silently_overridden(engine, make_client, clock
     assert "<option selected>Working</option>" in text(c.get(f"/workers/{worker}"))
 
 
-def test_gst_number_is_checked_saved_and_listed_with_every_field(engine, make_client):
-    c = make_client()
-    r = c.post("/companies/new", data={**COMPANY, "gst_number": "27AAPFU0939F1ZW"})
-    assert r.status_code == 422 and "not a valid GST number" in text(r)
-    full = {**COMPANY, "gst_number": " 27aapfu0939f1zv ", "address_line2": "Near the Mill"}
-    assert c.post("/companies/new", data=full).status_code == 303
-    page = text(c.get("/companies"))
-    for shown in ("27AAPFU0939F1ZV", "1 Road, Near the Mill", "Pune", "Maharashtra", "India", "R Shah",
-                  "9876543210", "hr@acme.co"):
-        assert shown in page, shown
-    assert "Acme Works" in text(c.get("/companies?q=27aapfu"))
-    assert c.post("/companies/new", data={**COMPANY, "name": "Abroad", "country": "Nepal", "state": "Bagmati",
-                                          "contact_phone": "14412345", "gst_number": "ANY-123"}).status_code == 303
 
 
-def test_gst_column_is_added_to_an_existing_table(tmp_path):
-    from sqlalchemy import create_engine, inspect, text as sql
-    old = create_engine(f"sqlite:///{tmp_path / 'old.db'}")
-    with old.begin() as c:
-        c.execute(sql("CREATE TABLE worker_digitizer_client_companies (id INTEGER PRIMARY KEY, company_id INTEGER)"))
-        c.execute(sql("INSERT INTO worker_digitizer_client_companies (company_id) VALUES (1)"))
-    db.session(old).close()
-    assert "gst_number" in {c["name"] for c in inspect(old).get_columns("worker_digitizer_client_companies")}
-    with old.connect() as c:
-        assert c.execute(sql("SELECT gst_number FROM worker_digitizer_client_companies")).scalar() == ""
-    old.dispose()
 
 
 def test_month_view_names_sundays(engine, make_client, clock):
@@ -544,3 +457,122 @@ def test_highlighted_times_must_be_confirmed_before_saving(engine, make_client, 
     assert r.status_code == 422 and "tick the box" in text(r) and 'name="checked"' in text(r)
     assert 'name="check_2" value="in"' in text(r) and query(engine, db.Attendance) == []
     assert c.post(f"/attendance/{worker}/register/save", data={**form, "checked": "1"}).status_code == 303
+
+
+# ---------- the company list comes from the portal ----------
+NO_COMPANIES = "No companies have been added for your account yet. Please ask RS Infotech to add them."
+
+
+def test_dropdowns_list_only_active_portal_companies_by_name(engine, make_client):
+    zed, ann = add_company(engine, name="Zed Works"), add_company(engine, name="ann traders")
+    add_company(engine, name="Closed Co", active=False)
+    add_company(engine, 2, "Other Tenant Ltd")
+    add_worker(engine)                                   # the Workers page shows its filters once there is a worker
+    c = make_client()
+    start_blank(c)
+    for url in ("/", "/review", "/workers", "/attendance"):
+        page = text(c.get(url))
+        assert page.index(f'<option value="{ann}"') < page.index(f'<option value="{zed}"'), url   # alphabetical
+        assert "Closed Co" not in page and "Other Tenant" not in page, url
+        assert "1 Road" not in page and "R Shah" not in page, url                               # names only
+
+
+def test_a_posted_company_id_must_be_on_the_active_list(engine, make_client):
+    add_company(engine)
+    closed, theirs = add_company(engine, name="Closed", active=False), add_company(engine, 2, "Theirs")
+    c = make_client()
+    for bad in (closed, theirs, 999999, "abc", ""):
+        r = c.post("/upload", data={"client_company_id": str(bad), "aadhaar": (io.BytesIO(synthetic.aadhaar()), "a.png")})
+        assert r.status_code == 422 and "Choose the company first" in text(r), bad
+    draft = start_blank(c)
+    for bad in (closed, theirs, 999999, "abc"):
+        r = c.post("/review/save", data={**record(), "draft": draft, "client_company_id": str(bad)})
+        assert r.status_code == 422 and "Fix: Company" in text(r), bad
+    assert query(engine, db.Worker) == []
+
+
+def test_a_company_deactivated_after_upload_cannot_be_chosen_to_save(engine, make_client):
+    mine = add_company(engine)
+    c = make_client()
+    draft = start_blank(c)
+    drafts.blank(web.app.config["TMP_DIR"] / draft, {"client_company_id": mine})    # as after an upload for `mine`
+    set_active(mine, False)
+    r = c.post("/review/save", data={**record(), "draft": draft, "client_company_id": str(mine)})
+    assert r.status_code == 422 and "Fix: Company" in text(r) and query(engine, db.Worker) == []
+    assert f'<option value="{mine}"' not in text(c.get("/review"))
+
+
+def test_workers_of_a_deactivated_or_vanished_company_still_display_it(engine, make_client, clock):
+    kept, gone = add_company(engine, name="Kept Co"), add_company(engine, name="Gone Co")
+    w_gone = add_worker(engine, "W One", client_company_id=gone)
+    w_vanished = add_worker(engine, "W Three", client_company_id=424242)
+    add_worker(engine, "W Two", client_company_id=kept)
+    set_active(gone, False)
+    c = make_client()
+    for url in ("/workers", f"/workers/{w_gone}", "/workers.csv", "/attendance"):
+        assert "Gone Co" in text(c.get(url)), url
+    for url in ("/workers", f"/workers/{w_vanished}", "/workers.csv", "/attendance"):
+        r = c.get(url)
+        assert r.status_code == 200 and "Unknown company" in text(r), url
+    assert c.get(f"/workers/{w_gone}/pdf").status_code == 200
+    assert f'<option value="{gone}"' not in text(c.get("/workers"))                    # but it is not offered
+
+
+def test_no_companies_shows_the_message_and_no_form(make_client):
+    c = make_client()
+    page = text(c.get("/"))
+    assert NO_COMPANIES in page and 'type="file"' not in page and "<form" not in page
+    assert "/companies" not in page and "Add your first" not in page
+    start_blank(c)
+    assert NO_COMPANIES in text(c.get("/review"))
+
+
+@pytest.mark.parametrize("url", ["/", "/review", "/workers", "/attendance", "/settings"])
+def test_a_portal_without_the_function_behaves_as_an_empty_list(make_client, url):
+    c = make_client(portal_list=False)
+    start_blank(c)
+    r = c.get(url)
+    assert r.status_code == 200
+    assert NO_COMPANIES in text(r) or url in ("/workers", "/attendance", "/settings")
+
+
+def test_a_failing_portal_function_is_treated_as_empty_and_logged(make_client, capsys):
+    c = make_client()
+
+    def broken(include_inactive=False):
+        raise RuntimeError("portal database busy")
+    c.environ_base["portal.sub_companies"] = broken
+    r = c.get("/")
+    assert r.status_code == 200 and NO_COMPANIES in text(r)
+    assert "portal.sub_companies failed" in capsys.readouterr().err
+
+
+def test_the_portal_list_is_asked_for_once_per_request_and_never_kept(engine, make_client):
+    first = add_company(engine, name="First Co")
+    c = make_client()
+    for url in ("/workers", "/", "/attendance"):
+        PORTAL_CALLS.clear()
+        c.get(url)
+        assert len(PORTAL_CALLS) == 1, url
+    set_active(first, False)                                  # an admin's change shows on the very next request
+    assert f'<option value="{first}"' not in text(c.get("/"))
+    PORTAL_CALLS.clear()
+    c.get("/accuracy")
+    assert PORTAL_CALLS == []                                 # pages that need no company do not ask at all
+
+
+def test_the_removed_company_pages_are_gone(make_client):
+    c = make_client()
+    for method, url in [("get", "/companies"), ("get", "/companies/new"), ("post", "/companies/new"),
+                        ("get", "/companies/1/edit"), ("post", "/companies/1/edit"), ("post", "/companies/1/active")]:
+        assert getattr(c, method)(url).status_code == 404, (method, url)
+
+
+def test_settings_keeps_only_the_word_lists(make_client):
+    page = text(make_client().get("/settings"))
+    assert "Designation" in page and "Companies" not in page and 'aria-current="page">Settings' in page
+
+
+def test_the_development_server_offers_three_sample_companies_one_inactive():
+    import dev_server
+    assert len(dev_server.sub_companies(include_inactive=True)) == 3 and len(dev_server.sub_companies()) == 2
