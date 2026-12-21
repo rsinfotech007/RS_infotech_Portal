@@ -5,11 +5,12 @@ from urllib.parse import urlencode
 
 from flask import Blueprint, Response, abort, current_app, flash, g, redirect, render_template, request, url_for
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload, selectinload
 
-from . import diagnostics, export, geo, installer, security, services
+from . import diagnostics, export, geo, installer, security, services, sub_companies
 from .db import Session, utcnow
-from .models import App, AppRelease, AuditLog, Company, PasswordRequest, User
+from .models import App, AppRelease, AuditLog, Company, PasswordRequest, SubCompany, User
 
 bp = Blueprint("admin", __name__, url_prefix="/admin")
 
@@ -125,6 +126,7 @@ def _details():
     v = {k: f.get(k, "").strip()[:n] for k, n in (("name", 120), ("address1", 150), ("address2", 150), ("city", 80))}
     v["gst_number"] = f.get("gst_number", "").strip().upper().replace(" ", "")[:15]
     v["country"], v["state"] = f.get("country", "").strip(), f.get("state", "").strip()
+    v["has_sub_companies"] = bool(f.get("has_sub_companies"))
     err = None
     if not v["name"]:
         err = "Please type the company name."
@@ -160,6 +162,8 @@ def company_new():
             Session.add(c)
             Session.commit()
             services.audit("company_created", v["name"])
+            if c.has_sub_companies:
+                services.audit("sub_companies_on", f"{c.name}: list of other companies switched on")
             ok(f"The company “{v['name']}” was added.")
             return back("admin.company_edit", cid=c.id)
     return _company_form(None, v, all_apps, chosen)
@@ -169,8 +173,9 @@ def company_new():
 def company_edit(cid):
     c = Session.get(Company, cid) or abort404()
     all_apps = Session.scalars(select(App).order_by(App.name)).all()
-    v = {k: getattr(c, k) for k in ("name", "gst_number", "address1", "address2", "city", "state", "country")}
+    v = {k: getattr(c, k) for k in ("name", "gst_number", "address1", "address2", "city", "state", "country", "has_sub_companies")}
     chosen = {a.id for a in c.apps}
+    was_on = c.has_sub_companies
     if request.method == "POST":
         v, err = _details()
         chosen = {int(i) for i in request.form.getlist("apps") if i.isdigit()}
@@ -186,14 +191,131 @@ def company_edit(cid):
                 person.apps = [a for a in person.apps if a in c.apps]
             Session.commit()
             services.audit("company_updated", f"{v['name']}: apps {', '.join(a.slug for a in c.apps) or 'none'}")
+            if c.has_sub_companies != was_on:
+                kept = Session.scalar(select(func.count()).where(SubCompany.company_id == cid))
+                services.audit("sub_companies_on" if c.has_sub_companies else "sub_companies_off",
+                               f"{c.name}: list of other companies switched {'on' if c.has_sub_companies else 'off (hidden from apps, ' + str(kept) + ' kept)'}")
             ok("Saved.")
             return back("admin.company_edit", cid=cid)
     users = Session.scalars(select(User).where(User.company_id == cid).order_by(User.username).limit(25)).all()
-    return _company_form(c, v, all_apps, chosen, users=users)
+    subs = None
+    if c.has_sub_companies:  # only after it was saved as ticked
+        q = request.args.get("q", "").strip()
+        stmt = select(SubCompany).where(SubCompany.company_id == cid).order_by(SubCompany.name_key)
+        if q:
+            stmt = stmt.where(SubCompany.name.contains(q, autoescape=True) | SubCompany.city.contains(q, autoescape=True)
+                              | SubCompany.contact_person.contains(q, autoescape=True))
+        subs = services.paginate(stmt, page())
+    return _company_form(c, v, all_apps, chosen, users=users, subs=subs, q=request.args.get("q", "").strip(), qs=qs())
 
 
 def abort404():
     abort(404)
+
+
+# ---- companies a client deals with (never deleted: apps keep their ids) ---------------
+def _other(cid, sid=None):
+    """(client, row or None); 404 for unknown ids or a row of another client; refuses while the list is switched off."""
+    c = Session.get(Company, cid) or abort404()
+    row = None
+    if sid is not None:
+        row = Session.get(SubCompany, sid)
+        if not row or row.company_id != cid:
+            abort404()
+    return c, row
+
+
+def _other_form(c, row, values, errors):
+    return render_template("other_form.html", c=c, row=row, f=values, errors=errors, countries=sub_companies.COUNTRIES,
+                           india_states=sub_companies.INDIA_STATES, fields=sub_companies.FIELDS)
+
+
+def _other_save(c, row):
+    values, errors = sub_companies.validate(request.form)
+    key = values["name"].lower()
+    clash = select(SubCompany.id).where(SubCompany.company_id == c.id, SubCompany.name_key == key)
+    if row:
+        clash = clash.where(SubCompany.id != row.id)
+    if "name" not in errors and Session.scalar(clash):
+        errors["name"] = "This client already has a company with this name."
+    if errors:
+        return values, errors, None
+    target = row or SubCompany(company_id=c.id)
+    for k, val in values.items():
+        setattr(target, k, val)
+    target.name_key = key
+    Session.add(target)
+    try:
+        Session.commit()
+    except IntegrityError:  # two admins adding the same name at the same moment
+        Session.rollback()
+        errors["name"] = "This client already has a company with this name."
+        return values, errors, None
+    return values, errors, target
+
+
+def _need_list(c):
+    if not c.has_sub_companies:
+        bad("Tick “This client also deals with other companies” and press Save first.")
+        return back("admin.company_edit", cid=c.id)
+
+
+@bp.route("/companies/<int:cid>/others/new", methods=["GET", "POST"])
+def other_new(cid):
+    c, _ = _other(cid)
+    if (blocked := _need_list(c)):
+        return blocked
+    values, errors = {"country": "India"}, {}
+    if request.method == "POST":
+        values, errors, saved = _other_save(c, None)
+        if saved:
+            services.audit("other_company_added", f"{c.name}: {saved.name}")
+            ok(f"“{saved.name}” was added.")
+            return back("admin.company_edit", cid=cid)
+        bad("Please check the highlighted boxes.")
+    return _other_form(c, None, values, errors)
+
+
+@bp.route("/companies/<int:cid>/others/<int:sid>", methods=["GET", "POST"])
+def other_edit(cid, sid):
+    c, row = _other(cid, sid)
+    if (blocked := _need_list(c)):
+        return blocked
+    values, errors = {k: getattr(row, k) for k in sub_companies.KEYS}, {}
+    if request.method == "POST":
+        values, errors, saved = _other_save(c, row)
+        if saved:
+            services.audit("other_company_edited", f"{c.name}: {saved.name}")
+            ok("Saved.")
+            return back("admin.company_edit", cid=cid)
+        bad("Please check the highlighted boxes.")
+    return _other_form(c, row, values, errors)
+
+
+@bp.post("/companies/<int:cid>/others/<int:sid>/<action>")
+def other_active(cid, sid, action):
+    c, row = _other(cid, sid)
+    if action not in ("deactivate", "reactivate"):
+        abort404()
+    if (blocked := _need_list(c)):
+        return blocked
+    row.active = action == "reactivate"
+    Session.commit()
+    services.audit(f"other_company_{action}d", f"{c.name}: {row.name}")
+    ok(f"“{row.name}” is now {'active again' if row.active else 'inactive'}.")
+    return back("admin.company_edit", cid=cid)
+
+
+@bp.route("/companies/<int:cid>/others/export.xlsx")
+def others_export(cid):
+    c, _ = _other(cid)
+    if (blocked := _need_list(c)):
+        return blocked
+    return download("Other companies", ["S.No", "Company name", "GST number", "Address line 1", "Address line 2", "City", "State", "Country",
+                                                    "Contact person", "Contact phone", "Email", "Status", "Date added"],
+                    select(SubCompany).where(SubCompany.company_id == cid).order_by(SubCompany.name_key),
+                    lambda i, s: [i, s.name, s.gst_number, s.address_line1, s.address_line2, s.city, s.state, s.country, s.contact_person,
+                                  s.contact_phone, s.email, "Active" if s.active else "Inactive", when(s.created_at)])
 
 
 # ---- users -----------------------------------------------------------------

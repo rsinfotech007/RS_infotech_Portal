@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% block title %}{{ c.name if c else "New company" }}{% endblock %}
 {% block body %}<h1>{{ c.name if c else "Add a client company" }}</h1>
-<div class="card"><form method="post">{% include "_csrf.html" %}
+<div class="card"><form method="post" data-untick-confirm="Unticking this hides the list of companies from the apps. Every company you added is kept, and ticking the box again brings the list back. Save anyway?">{% include "_csrf.html" %}
 <label for="n">Company name</label><input id="n" name="name" type="text" value="{{ f.name }}" required>
 <label for="g">GST number (optional)</label><input id="g" name="gst_number" type="text" value="{{ f.gst_number }}" maxlength="15" autocapitalize="characters" placeholder="27ABCDE1234F1Z5">
 <label for="a1">Address line 1</label><input id="a1" name="address1" type="text" value="{{ f.address1 }}" maxlength="150">
@@ -10,9 +10,23 @@
 <label for="state">State</label><select id="state" name="state">
 {% if state_list %}<option value="">— Choose a state —</option>{% for n in state_list %}<option {{ 'selected' if n == f.state }}>{{ n }}</option>{% endfor %}{% else %}<option value="">Not applicable</option>{% endif %}</select>
 <label for="city">City</label><input id="city" name="city" type="text" value="{{ f.city }}" maxlength="80">
+<label class="check"><input type="checkbox" id="has-subs" name="has_sub_companies" data-saved="{{ '1' if c and c.has_sub_companies else '0' }}" {{ 'checked' if f.has_sub_companies }}> This client also deals with other companies (for example its own customers, or companies it supplies to)</label>
+<p class="muted">Tick this if you want to keep a list of those companies here. Apps like the Worker Digitizer will show the list.</p>
+<p id="subs-hint" class="hint" hidden>Press Save, then you can add companies.</p>
 <h2>Which applications does this company get?</h2>
 {% for a in all_apps %}<label class="check"><input type="checkbox" name="apps" value="{{ a.id }}" {{ 'checked' if a.id in chosen }}> {{ a.name }}{% if not a.enabled %} <span class="tag off">switched off</span>{% endif %}</label>{% else %}<p class="muted">No applications are installed yet.</p>{% endfor %}
 <button>{{ "Save" if c else "Add company" }}</button><a class="btn alt" href="{{ url_for('admin.companies') }}">Back</a></form></div>
+{% if c and subs is not none %}<div class="card"><h2>Companies of {{ c.name }}</h2>
+<form method="get" class="search"><div><label for="sq">Search by name, city or contact person</label><input id="sq" name="q" type="text" value="{{ q }}"></div><button>Search</button>{% if q %}<a class="btn alt" href="{{ url_for('admin.company_edit', cid=c.id) }}">Clear</a>{% endif %}</form>
+<p><a class="btn" href="{{ url_for('admin.other_new', cid=c.id) }}">Add company</a><a class="btn alt" href="{{ url_for('admin.others_export', cid=c.id) }}">Download as Excel</a></p>
+{% if subs.total %}<table class="stack sheet"><thead><tr><th>Company name</th><th>City</th><th>Contact person</th><th>Phone</th><th>Status</th><th></th></tr></thead><tbody>
+{% for s in subs['items'] %}<tr><td data-l="Company"><b>{{ s.name }}</b></td><td data-l="City">{{ s.city }}</td><td data-l="Contact person">{{ s.contact_person }}</td><td class="nw" data-l="Phone">{{ s.contact_phone }}</td>
+<td class="nw" data-l="Status">{% if s.active %}<span class="tag on">Active</span>{% else %}<span class="tag off">Inactive</span>{% endif %}</td>
+<td class="nw"><a class="btn alt" href="{{ url_for('admin.other_edit', cid=c.id, sid=s.id) }}">Edit</a>
+{% if s.active %}<form method="post" action="{{ url_for('admin.other_active', cid=c.id, sid=s.id, action='deactivate') }}" class="inline">{% include "_csrf.html" %}<button class="btn alt" data-confirm="Deactivate {{ s.name }}? It will disappear from the apps' dropdowns. Workers already saved with it keep it.">Deactivate</button></form>
+{% else %}<form method="post" action="{{ url_for('admin.other_active', cid=c.id, sid=s.id, action='reactivate') }}" class="inline">{% include "_csrf.html" %}<button class="btn alt">Reactivate</button></form>{% endif %}</td></tr>{% endfor %}</tbody></table>
+{% set pg = subs %}{% set extra = (qs ~ '&') if qs else '' %}{% include "_pager.html" %}
+{% elif q %}<p class="muted">No company matches your search.</p>{% else %}<p class="muted">No companies added yet.</p>{% endif %}</div>{% endif %}
 {% if c %}<div class="card"><h2>People in this company</h2>
 {% for u in users %}<p><a href="{{ url_for('admin.user_view', uid=u.id) }}">{{ u.username }}</a></p>{% else %}<p class="muted">Nobody yet.</p>{% endfor %}
 <a class="btn" href="{{ url_for('admin.user_new', company=c.id) }}">Add a person to this company</a></div>{% endif %}{% endblock %}

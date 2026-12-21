@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, String, Table, Text
+from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Index, String, Table, Text, UniqueConstraint, false, true
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from .db import utcnow
@@ -61,11 +61,33 @@ class Company(Base):
     city: Mapped[str] = mapped_column(String(80), default="")
     state: Mapped[str] = mapped_column(String(60), default="")
     country: Mapped[str] = mapped_column(String(60), default="")
+    has_sub_companies: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())  # keeps a list of other companies it deals with
     apps: Mapped[list[App]] = relationship(secondary=company_apps, order_by=App.name)
 
     @property
     def full_address(self):
         return ", ".join(p for p in (self.address1, self.address2, self.city, self.state, self.country) if p)
+
+
+class SubCompany(Base):
+    """A company that a portal company (our client) deals with. Apps store the id: rows are never deleted, only made inactive."""
+    __tablename__ = "sub_companies"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id", ondelete="RESTRICT"), index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    name_key: Mapped[str] = mapped_column(String(80))  # lower-cased name: one name once per client
+    gst_number: Mapped[str] = mapped_column(String(20), default="")
+    address_line1: Mapped[str] = mapped_column(String(120))
+    address_line2: Mapped[str] = mapped_column(String(120), default="")
+    city: Mapped[str] = mapped_column(String(60))
+    state: Mapped[str] = mapped_column(String(80))
+    country: Mapped[str] = mapped_column(String(80), default="India")
+    contact_person: Mapped[str] = mapped_column(String(80))
+    contact_phone: Mapped[str] = mapped_column(String(20))
+    email: Mapped[str] = mapped_column(String(120))
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    __table_args__ = (UniqueConstraint("company_id", "name_key", name="uq_sub_companies_company_name"),)
 
 
 class User(Base):

@@ -10,7 +10,7 @@
    {"name": "Hello (from GitHub)", "slug": "hello-gh", "entry": "hello_gh_app:application",
     "requirements": "requirements.txt", "db_prefix": "hello_gh_"}
    ```
-   Rename `hello_app.py` to `hello_gh_app.py` (the module name must be unique across apps). The sample builds its table name from `portal.db_prefix`, so nothing else changes.
+   Rename `hello_app.py` to `hello_gh_app.py` (the module name must be unique across apps). The sample builds its table name from `portal.db_prefix`, so nothing else changes. It also lists the client's other companies from `portal.sub_companies()` (names only; it shows nothing until an admin ticks the box on the company's Manage page and adds some).
 4. Push:
    ```
    git init -b main && git add . && git commit -m "Hello sample app" && git remote add origin https://github.com/OWNER/RS_hello_app.git && git push -u origin main

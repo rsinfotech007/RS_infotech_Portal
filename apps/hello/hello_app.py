@@ -32,9 +32,12 @@ def application(env, start_response):
     with engine.connect() as c:
         rows = c.execute(select(t.c.text).where(t.c.company_id == user["company_id"]).order_by(t.c.id.desc()).limit(25)).all()
     items = "".join(f"<li>{html.escape(r[0])}</li>" for r in rows) or "<li>No notes yet.</li>"
+    # the portal hands over this client's own list (names only here); an app stores the id, not the name
+    others = "".join(f"<li>{html.escape(s['name'])}</li>" for s in env["portal.sub_companies"]())
+    others = f"<p>Companies your company deals with:</p><ul>{others}</ul>" if others else ""
     body = (f"<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
             f"<link rel=stylesheet href='/static/style.css'><main><div class=card><h1>Hello, {html.escape(user['username'])}</h1>"
-            f"<p>Notes for your company (id {user['company_id']}):</p><ul>{items}</ul>"
+            f"<p>Notes for your company (id {user['company_id']}):</p><ul>{items}</ul>{others}"
             f"<form method=post action='{base}/add'><input name=text maxlength=200 required><button>Add note</button></form>"
             f"<p><a href='/apps'>Back to my apps</a></p></div></main>").encode()
     start_response("200 OK", [("Content-Type", "text/html; charset=utf-8"), ("Content-Length", str(len(body)))])

@@ -1,0 +1,12 @@
+{% extends "base.html" %}{% block title %}{{ 'Edit ' ~ row.name if row else 'Add company' }}{% endblock %}
+{% block body %}<h1>{{ 'Edit ' ~ row.name if row else 'Add company' }}</h1>
+<p class="muted">Companies of {{ c.name }}</p>
+<div class="card"><form method="post">{% include "_csrf.html" %}
+{% for key, label, required, longest in fields %}{% set err = errors.get(key) %}
+<label for="f-{{ key }}">{{ label }}{% if not required %} (optional){% endif %}</label>
+{% if key == 'country' %}<select id="f-country" name="country" data-india='{{ india_states|tojson }}' {% if err %}aria-invalid="true" aria-describedby="e-{{ key }}"{% endif %}>{% for n in countries %}<option {{ 'selected' if n == (f.get('country') or 'India') }}>{{ n }}</option>{% endfor %}</select>
+{% elif key == 'state' and (f.get('country') or 'India') == 'India' %}<select id="f-state" name="state" {% if err %}aria-invalid="true" aria-describedby="e-{{ key }}"{% endif %}><option value="">— Choose a state or union territory —</option>{% for n in india_states %}<option {{ 'selected' if n == f.get('state') }}>{{ n }}</option>{% endfor %}</select>
+{% else %}<input id="f-{{ key }}" name="{{ key }}" type="{{ 'email' if key == 'email' else ('tel' if key == 'contact_phone' else 'text') }}" maxlength="{{ longest }}" value="{{ f.get(key, '') }}" {% if err %}aria-invalid="true" aria-describedby="e-{{ key }}"{% endif %}>{% endif %}
+{% if err %}<p class="field-error" id="e-{{ key }}">{{ err }}</p>{% endif %}
+{% endfor %}
+<button>{{ 'Save' if row else 'Add company' }}</button><a class="btn alt" href="{{ url_for('admin.company_edit', cid=c.id) }}">Cancel</a></form></div>{% endblock %}

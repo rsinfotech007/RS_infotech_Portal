@@ -44,3 +44,29 @@ document.addEventListener("click", function (e) {
   c.addEventListener("change", function () { chosen = null; show(); });
   show();
 })();
+// Companies a client deals with: the "Press Save" hint, the untick confirmation, and State = dropdown for India, free text elsewhere.
+(function () {
+  var cb = document.getElementById("has-subs"), hint = document.getElementById("subs-hint");
+  if (cb && hint) {
+    var show = function () { hint.hidden = !(cb.checked && cb.dataset.saved === "0"); };
+    cb.addEventListener("change", show); show();
+  }
+  document.addEventListener("submit", function (e) {
+    var f = e.target, box = f.querySelector && f.querySelector("#has-subs");
+    if (box && f.dataset.untickConfirm && box.dataset.saved === "1" && !box.checked && !confirm(f.dataset.untickConfirm)) e.preventDefault();
+  });
+  var country = document.getElementById("f-country");
+  if (!country || !country.dataset.india) return;
+  var india = JSON.parse(country.dataset.india);
+  country.addEventListener("change", function () {
+    var old = document.getElementById("f-state"), next;
+    if (country.value === "India") {
+      next = document.createElement("select");
+      var first = document.createElement("option"); first.value = ""; first.textContent = "— Choose a state or union territory —"; next.appendChild(first);
+      india.forEach(function (n) { var o = document.createElement("option"); o.textContent = n; next.appendChild(o); });
+    } else if (old.tagName === "SELECT") {
+      next = document.createElement("input"); next.type = "text"; next.maxLength = 80;
+    } else return;
+    next.id = "f-state"; next.name = "state"; old.replaceWith(next);
+  });
+})();

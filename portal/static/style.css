@@ -34,7 +34,7 @@ main.narrow{max-width:520px}
 
 /* forms */
 label{display:block;font-weight:600;margin:18px 0 6px}
-input[type=text],input[type=password],input[type=email],input[type=number],input[type=date],select{width:100%;min-height:48px;font:inherit;padding:10px 14px;border:1.5px solid #9fb2cc;border-radius:8px;background:#fff;color:var(--ink)}
+input[type=text],input[type=password],input[type=email],input[type=number],input[type=date],input[type=tel],select{width:100%;min-height:48px;font:inherit;padding:10px 14px;border:1.5px solid #9fb2cc;border-radius:8px;background:#fff;color:var(--ink)}
 input:focus,select:focus{outline:3px solid var(--sky);outline-offset:0;border-color:var(--blue)}
 .check{display:flex;gap:12px;align-items:center;font-weight:400;margin:12px 0;min-height:44px}
 .check input{width:24px;height:24px;flex:none;accent-color:var(--blue)}
@@ -121,3 +121,7 @@ table.sheet td .btn{margin:0;padding:8px 14px;min-height:44px}
 
 .filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:0 16px}
 .filters label{margin-top:10px}
+.field-error{color:var(--bad);font-weight:600;margin:6px 0 0}
+input[aria-invalid=true],select[aria-invalid=true]{border-color:var(--bad)}
+.search{display:flex;gap:0 12px;align-items:flex-end;flex-wrap:wrap}
+.search>div{flex:1 1 260px}
