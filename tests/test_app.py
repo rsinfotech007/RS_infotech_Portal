@@ -129,7 +129,7 @@ def test_bad_students_are_rejected(api, bad):
 
 
 @pytest.mark.parametrize("bad", [{"monthly_fee": -5}, {"monthly_fee": 0.001}, {"monthly_fee": float("nan")}, {"monthly_fee": True},
-                                 {"student_id": "1"}, {"discount": 1501}, {"mode": "Card"}, {"paid_on": "2999-01-01"}, {"admission_fee": None}])
+                                 {"student_id": "1"}, {"discount": 1501}, {"monthly_fee": 0, "admission_fee": 500}, {"mode": "Card"}, {"paid_on": "2999-01-01"}, {"admission_fee": None}])
 def test_bad_payments_are_rejected(api, bad):
     assert api("POST", "payments", {**FEE, "student_id": api.add(), **bad})[0] == 400
 
@@ -237,6 +237,9 @@ def test_leave_remarks_and_check_in_time(api):
     api("PUT", f"students/{sid}", {"batch": "Morning"})
     leave = api("POST", "attendance", {**mark, "status": "leave"})[1]
     assert (leave["status"], leave["check_in"], leave["remarks"], leave["batch"]) == ("leave", "", "Late", "Evening")
+    # a remark typed on a page opened earlier keeps the newer status
+    assert api("POST", "attendance", {**mark, "remarks": "Fever"})[1]["status"] == "leave"
+    assert api("POST", "attendance", {**mark, "date": "2026-01-02", "remarks": "x"})[0] == 400
     assert api("POST", "attendance", {**mark, "date": "2026-01-01", "status": "present"})[1]["check_in"] == ""
 
 

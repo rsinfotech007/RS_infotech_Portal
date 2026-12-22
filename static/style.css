@@ -118,7 +118,7 @@ legend { float: left; width: 100%; padding: 0; margin-bottom: 14px; font: 600 17
   form.fields label.wide { flex-basis: 100%; }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 1100px) {
   thead { position: absolute; clip-path: inset(50%); }
   table, tbody { display: block; }
   table { border-top: 2px solid var(--ink); }

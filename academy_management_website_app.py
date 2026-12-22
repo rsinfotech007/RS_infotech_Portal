@@ -412,13 +412,16 @@ def mark_attendance():
         s = body_student(c, b)  # the lock stops two marks being saved at once
         mine = (a.c.company_id == g.cid, a.c.student_id == s.id, a.c.date == day)
         old = c.execute(select(a).where(*mine)).first()
+        if "status" not in b:  # only the remarks changed
+            need(old, "Mark the attendance before adding remarks.")
+            status = old.status
         if status is None:
             c.execute(delete(a).where(*mine))
             return jsonify(ok=True)
         # The time is only known when the student is marked on the day itself.
         now = datetime.now(IST).strftime("%H:%M") if day == today() else ""
         values = {"status": status, "remarks": b.get("remarks", old.remarks if old else "").strip(),
-                  "check_in": "" if status != "present" else old.check_in if old and old.status == "present" else now}
+                  "check_in": old.check_in if old and old.status == status else now if status == "present" else ""}
         if old:
             c.execute(update(a).where(*mine).values(**values))
         else:  # copied, so moving a student to another branch later does not rewrite this record
@@ -453,7 +456,7 @@ def add_payment():
     month, mode, paid_on = b.get("month"), b.get("mode"), b.get("paid_on")
     admission, monthly = amount(b, "admission_fee", "admission fee"), amount(b, "monthly_fee", "monthly training fee")
     discount = amount(b, "discount", "discount")
-    need(admission + monthly > 0, "Enter an admission fee or a monthly training fee.")
+    need(monthly > 0, "Enter the monthly training fee. An admission fee is recorded together with a month's fee.")
     need(discount <= admission + monthly, "The discount is more than the fees.")
     need(mode in PAYMENT_MODES, "Choose the payment mode.")
     need(is_date(paid_on) and paid_on <= today(), "The payment date must be today or earlier.")

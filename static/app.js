@@ -335,9 +335,10 @@ async function attendance() {
   const rows = listed.map(s => {
     const tally = month.get(s.id) ?? { present: 0, total: 0 };
     const tallyOut = num(''), idOut = num(''), timeOut = num('');
-    const save = async (status, remarks) => {
+    const save = async changes => {
+      const saved = await api('POST', 'attendance', { student_id: s.id, date, ...changes });
       const before = marks.get(s.id);
-      const saved = await api('POST', 'attendance', { student_id: s.id, date, status, remarks });
+      const status = saved.status ?? null;
       tally.present += (status === 'present') - (before?.status === 'present');
       tally.total += (status !== null) - (before !== undefined);
       if (status) marks.set(s.id, saved); else marks.delete(s.id);
@@ -345,13 +346,13 @@ async function attendance() {
     };
     const remarks = h('input', {
       maxLength: 200, className: 'remarks', 'aria-label': `Remarks for ${s.name}`,
-      onchange: () => change(remarks, () => save(marks.get(s.id).status, remarks.value)),
+      onchange: () => change(remarks, () => save({ remarks: remarks.value })),
     });
     const buttons = ['present', 'absent', 'leave'].map(status => button(status[0].toUpperCase() + status.slice(1), e => {
       const before = marks.get(s.id);
       const clear = before?.status === status; // clicking the chosen one again clears it
       if (clear && before.remarks && !confirm(`Clear the attendance and remarks for ${s.name}?`)) return;
-      change(e.target, () => save(clear ? null : status));
+      change(e.target, () => save({ status: clear ? null : status }));
     }, { 'aria-label': `${s.name}: ${status}` }));
     const update = () => {
       const mark = marks.get(s.id);
@@ -388,11 +389,11 @@ let paying = null; // id of the student in the payment form
 function paymentForm(s, month, payments) {
   // Suggest this student's last fee, or else the latest monthly fee anyone paid.
   const own = payments.last.find(x => x.student_id === s.id);
-  const fee = (label, name, value) => field(`${label} (${CURRENCY})`, h('input', { type: 'number', name, min: '0', step: '0.01', required: true, value }));
+  const fee = (label, name, value, min = '0') => field(`${label} (${CURRENCY})`, h('input', { type: 'number', name, min, step: '0.01', required: true, value }));
   const total = h('input', { readOnly: true, tabIndex: -1 });
   const form = h('form', { className: 'fields' },
     fee('Admission fee', 'admission_fee', 0),
-    fee('Monthly training fee', 'monthly_fee', (own ?? payments.last[0])?.monthly_fee ?? ''),
+    fee('Monthly training fee', 'monthly_fee', (own ?? payments.last[0])?.monthly_fee ?? '', '0.01'),
     fee('Discount', 'discount', own?.discount ?? 0),
     field('Total fee', total),
     field('Payment mode', h('select', { name: 'mode', required: true }, h('option', { value: '' }, 'Choose'), options(['Cash', 'UPI', 'Bank']))),
