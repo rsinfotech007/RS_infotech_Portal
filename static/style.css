@@ -8,7 +8,7 @@
 }
 * { box-sizing: border-box; }
 html { scrollbar-gutter: stable; }
-body { margin: 0; background: #fff; color: var(--ink); font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
+body { margin: 0; padding: 0 env(safe-area-inset-right) 0 env(safe-area-inset-left); background: #fff; color: var(--ink); font: 15px/1.5 "Segoe UI", system-ui, sans-serif; }
 h1, h2, .brand, nav, .tile b { font-family: var(--display); }
 h1 { font-size: 32px; line-height: 1.15; margin: 0 0 24px; }
 h2 { font-size: 19px; line-height: 1.3; margin: 0 0 12px; }
@@ -49,6 +49,7 @@ table { width: 100%; border-collapse: collapse; }
 th { text-align: left; font-weight: 600; font-size: 13px; color: var(--muted); border-bottom: 2px solid var(--ink); padding: 6px 12px 6px 0; white-space: nowrap; }
 td { border-bottom: 1px solid var(--line); padding: 9px 12px 9px 0; vertical-align: middle; }
 td:first-child { overflow-wrap: anywhere; min-width: 120px; font-weight: 600; }
+td a { color: inherit; }
 td.actions { text-align: right; white-space: nowrap; padding-right: 0; }
 .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .empty { padding: 16px 0; color: var(--muted); border-top: 2px solid var(--ink); }
@@ -136,7 +137,7 @@ legend { float: left; width: 100%; padding: 0; margin-bottom: 14px; font: 600 17
 
 /* Phones. The belt moves to the bottom of the screen, within reach of a thumb. */
 @media (max-width: 700px) {
-  html { scrollbar-gutter: auto; scroll-padding-top: 12px; }
+  html { scrollbar-gutter: auto; scroll-padding: 12px 0 calc(90px + env(safe-area-inset-bottom)); }
   body { font-size: 16px; }
   input, select, button { font-size: 16px; min-height: 48px; } /* below 16px iPhones zoom in on a tapped field */
   label { font-size: 14px; }
@@ -186,7 +187,7 @@ legend { float: left; width: 100%; padding: 0; margin-bottom: 14px; font: 600 17
   td.actions { display: flex; gap: 8px; flex: 1 1 100%; margin: 6px 0 0; }
   td.actions:empty { display: none; }
   td.actions button { flex: 1; margin: 0; white-space: normal; padding-inline: 6px; }
-  td a.num { display: inline-block; line-height: 32px; color: inherit; }
+  td a.num { display: inline-block; line-height: 32px; }
 
   [data-page=dashboard] td[data-label]::before, [data-page=registration] td:nth-child(n+4):nth-child(-n+9)::before, [data-page=fees] td:nth-child(2)::before { display: none; }
   [data-page=dashboard] td:nth-child(3) { flex-basis: 100%; }

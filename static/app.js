@@ -286,12 +286,15 @@ async function registration() {
   };
 
   const edit = async s => { editing = s.id; await render(); openForm(main.querySelector('form.student')); };
-  const setActive = (s, active, btn) => change(btn, async () => {
-    await api('PUT', 'students/' + s.id, { active });
-    if (active) editing = s.id;
-  }, active
-    ? `${s.name} is back. If months away should not count as pending, change “Fees start from”.`
-    : `${s.name} is marked as left. Their records are kept.`);
+  const setActive = async (s, active, btn) => {
+    await change(btn, async () => {
+      await api('PUT', 'students/' + s.id, { active });
+      if (active) editing = s.id;
+    }, active
+      ? `${s.name} is back. If months away should not count as pending, change “Fees start from”.`
+      : `${s.name} is marked as left. Their records are kept.`);
+    if (active && editing === s.id) openForm(main.querySelector('form.student'));
+  };
 
   const list = h('div');
   const draw = () => {
