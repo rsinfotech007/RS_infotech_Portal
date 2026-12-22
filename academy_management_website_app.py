@@ -30,7 +30,7 @@ DETAILS = {
     "address": ("address", 250), "city": ("city", 60), "pin_code": ("pin code", 6),
     "father_name": ("father name", 100), "mother_name": ("mother name", 100), "guardian_name": ("guardian name", 100),
     "mobile": ("mobile number", 10), "alt_mobile": ("alternate mobile", 10), "email": ("email ID", 120),
-    "emergency_name": ("emergency contact name", 100),
+    "emergency_name": ("emergency contact name", 100), "emergency_mobile": ("emergency contact number", 10),
     "academy_name": ("academy name", 120), "branch": ("training branch", 80), "joined_on": ("joining date", 10),
     "batch": ("batch timing", 10), "level": ("training level", 15), "previous_experience": ("previous experience", 3),
     "previous_academy": ("previous academy", 120), "coach": ("coach", 80)}
@@ -247,7 +247,7 @@ def detail_fields(c, b, before):
         v = b.get(key) or ""
         need(isinstance(v, str), f"Check the {label}.")
         v = " ".join(v.split())
-        if v and key in ("mobile", "alt_mobile"):
+        if v and key in ("mobile", "alt_mobile", "emergency_mobile"):
             v = phone(v)
         need(len(v) <= longest, f"The {label} can be at most {longest} characters.")
         need(not v or key not in CHOICES or v in CHOICES[key], f"Choose the {label} from the list.")

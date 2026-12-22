@@ -185,7 +185,7 @@ def test_tables_compile_for_mariadb_and_carry_the_prefix():
 
 DETAILS = {"blood_group": "O+", "school": "City School", "class_name": "7", "address": "12 Main Road", "city": "Mumbai",
            "pin_code": "400001", "father_name": "F", "mother_name": "M", "guardian_name": "G", "mobile": "+91 98765 43210",
-           "alt_mobile": "09876543211", "email": "a@example.com", "emergency_name": "E", "academy_name": "Tigers", "branch": "Main",
+           "alt_mobile": "09876543211", "email": "a@example.com", "emergency_name": "E", "emergency_mobile": "9876543212", "academy_name": "Tigers", "branch": "Main",
            "joined_on": "2026-01-05", "batch": "Morning", "level": "Beginner", "previous_experience": "Yes",
            "previous_academy": "Old", "coach": "Ravi"}
 
@@ -206,7 +206,7 @@ def test_all_details_and_the_photo_are_saved(api):
     assert api("POST", "students", {**PERSON, "coach": "Ravi"})[0] == 400
 
 
-@pytest.mark.parametrize("bad", [{"pin_code": "12"}, {"mobile": "12345"}, {"email": "x"}, {"blood_group": "Z"}, {"batch": "Noon"},
+@pytest.mark.parametrize("bad", [{"pin_code": "12"}, {"mobile": "12345"}, {"emergency_mobile": "12345"}, {"email": "x"}, {"blood_group": "Z"}, {"batch": "Noon"},
                                  {"branch": "Nowhere"}, {"joined_on": "soon"}, {"school": 5}, {"photo": "!!"}, {"photo": 5},
                                  {"photo": base64.b64encode(b"<svg>").decode()}, {"photo": base64.b64encode(JPEG + b"x" * 300_000).decode()}])
 def test_bad_details_are_rejected_and_nothing_is_saved(api, bad):
