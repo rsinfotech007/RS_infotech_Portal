@@ -5,8 +5,11 @@ It runs inside the RS Infotech portal at `/academy-management-website/` and foll
 
 - **No login of its own.** The portal handles accounts and access.
 - **Data belongs to the company.** Everyone in a client company shares its students; every query is filtered by `company_id`.
-- **Shared database.** Four tables starting with `academy_management_website_`, created on first use.
-- **Fees are monthly**, one full payment per student per month, in rupees. Nothing before a student's "Fees start from" month counts as unpaid.
+- **Shared database.** Tables start with `academy_management_website_`. They are created on first use, and columns added in a newer version are added to existing tables the same way.
+- **Fees are monthly**, one full payment per student per month, in rupees. Total = admission + monthly - discount, worked out on the server. Nothing before a student's "Fees start from" month counts as pending.
+- **Student IDs and receipt numbers** count up separately for each company and are never reused.
+- **Branches and coaches** are managed by each company on the Student Registration page.
+- **Photos** are shrunk in the browser to a small JPEG and kept in the database.
 - **Belts** are listed lowest to highest in `static/belts.json`. Do not rename a belt that students already hold.
 
 ## Run and test
