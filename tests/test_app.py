@@ -88,6 +88,17 @@ def test_a_pass_never_lowers_a_belt_edited_meanwhile(api):
     assert api.find(sid)["belt"] == "Green"
 
 
+def test_an_edit_changes_only_the_fields_sent(api):
+    sid = api.add()
+    api("POST", "exams", {"student_id": sid, "date": m.today(), "to_belt": "Yellow"})
+    api("PUT", f"exams/{api.open_exam(sid)}", {"result": "pass"})
+    assert api("PUT", f"students/{sid}", {"active": 0})[0] == 200
+    assert api("PUT", f"students/{sid}", {"name": "New name"})[0] == 200
+    s = api.find(sid)
+    assert (s["name"], s["belt"], s["active"]) == ("New name", "Yellow", 0)
+    assert api("PUT", f"students/{sid}", {"belt": "Pink"})[0] == api("PUT", f"students/{sid}", {"active": 5})[0] == 400
+
+
 def test_attendance_overwrites_and_clears(api):
     sid = api.add()
     mark = {"student_id": sid, "date": m.today()}

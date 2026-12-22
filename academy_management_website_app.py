@@ -204,10 +204,11 @@ def add_student():
 @app.put("/api/students/<int:row_id>")
 def edit_student(row_id):
     b, s = body(), g.t.students
-    need(b.get("active") in (0, 1), "Active must be 0 or 1.")
-    values = student_fields(b)
     with g.engine.begin() as c:
-        one(c, s, row_id, "Student not found.", lock=True)
+        # Only the fields sent are changed, so a page opened earlier cannot undo a promotion.
+        b = {**one(c, s, row_id, "Student not found.", lock=True)._mapping, **b}
+        need(b["active"] in (0, 1), "Active must be 0 or 1.")
+        values = student_fields(b)
         c.execute(update(s).where(s.c.id == row_id, s.c.company_id == g.cid).values(active=int(b["active"]), **values))
     return jsonify(ok=True)
 

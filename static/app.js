@@ -174,7 +174,7 @@ async function registration() {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(form));
     change(form.querySelector('.primary'), async () => {
-      if (current) await api('PUT', 'students/' + current.id, { ...body, active: current.active });
+      if (current) await api('PUT', 'students/' + current.id, Object.fromEntries(Object.entries(body).filter(([k, v]) => v !== current[k])));
       else await api('POST', 'students', body);
       editing = null;
     }, current ? `Saved ${body.name}.` : `Added ${body.name}.`);
@@ -182,7 +182,7 @@ async function registration() {
 
   const edit = async s => { editing = s.id; await render(); main.querySelector('[name=name]').focus(); };
   const setActive = (s, active, btn) => change(btn, async () => {
-    await api('PUT', 'students/' + s.id, { ...s, active });
+    await api('PUT', 'students/' + s.id, { active });
     if (active) editing = s.id;
   }, active
     ? `${s.name} is back. If months away should not count as unpaid, change “Fees start from”.`
