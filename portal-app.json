@@ -1,0 +1,2 @@
+{"name": "Academy Management Website", "slug": "academy-management-website", "entry": "academy_management_website_app:application",
+ "requirements": "requirements.txt", "db_prefix": "academy_management_website_"}
