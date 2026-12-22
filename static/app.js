@@ -3,6 +3,7 @@ const main = document.getElementById('main');
 const BELTS = await (await fetch('static/belts.json')).json(); // lowest to highest
 const PAGE_SIZE = 25;
 const message = document.getElementById('message');
+const phone = matchMedia('(max-width: 700px)'); // same width as in style.css
 
 // ---------- helpers ----------
 
@@ -48,6 +49,12 @@ async function change(button, action, done) {
   button.disabled = false;
 }
 
+// On a phone the form itself takes the focus, so the keyboard does not cover it at once.
+function openForm(form) {
+  (phone.matches ? form : form.querySelector('input:not([readonly])')).focus({ preventScroll: phone.matches });
+  if (phone.matches) form.parentElement.scrollIntoView();
+}
+
 const pad = n => String(n).padStart(2, '0');
 function today() {
   const d = new Date();
@@ -77,7 +84,10 @@ let pageAt = {}; // page number of each long table, by its headings
 function table(heads, rows, empty) {
   if (!rows.length) return h('p', { className: 'empty' }, empty);
   // Narrow screens stack each row and show these labels in place of the header.
-  for (const r of rows) [...r.cells].forEach((c, i) => { if (i && heads[i]) c.dataset.label = heads[i]; });
+  for (const r of rows) [...r.cells].forEach((c, i) => { 
+    if (i && heads[i]) c.dataset.label = heads[i];
+    c.classList.toggle('blank', c.textContent === '–');
+  });
   const key = heads.join();
   const last = Math.ceil(rows.length / PAGE_SIZE) - 1;
   const tbody = h('tbody');
@@ -168,7 +178,7 @@ async function registration() {
     api('GET', 'students'), api('GET', 'lists'), editing && api('GET', 'students/' + editing),
   ]);
   const value = name => current?.[name] ?? '';
-  const text = (label, name, props) => field(label, h('input', { name, maxLength: 100, value: value(name), ...props }));
+  const text = (label, name, { wide, ...props } = {}) => field(label, h('input', { name, maxLength: 100, value: value(name), ...props }), wide ? 'full' : '');
   const choose = (label, name, values, props) => field(label, h('select', { name, ...props }, h('option', { value: '' }, 'Choose'), options(values, value(name))));
   const mobile = { type: 'tel', maxLength: 16, inputMode: 'tel' };
   const readOnly = (label, v) => field(label, h('input', { readOnly: true, tabIndex: -1, value: v }));
@@ -195,10 +205,10 @@ async function registration() {
     ...options([...new Set([...lists[kind].map(x => x.name), value(kind)])].filter(Boolean), chosen));
   for (const kind in picks) fillPick(kind, value(kind));
 
-  const form = h('form', { className: 'student', autocomplete: 'off' },
+  const form = h('form', { className: 'student', autocomplete: 'off', tabIndex: -1 },
     group('Personal details',
       readOnly('Student ID', current ? studentId(current) : 'Given when saved'),
-      text('Full name *', 'name', { required: true }),
+      text('Full name *', 'name', { wide: true, required: true }),
       field('Date of birth *', h('input', {
         name: 'dob', type: 'date', required: true, max: today(), value: value('dob'),
         oninput: e => {
@@ -210,29 +220,29 @@ async function registration() {
       field('Age', ageOut),
       choose('Gender *', 'gender', ['Male', 'Female', 'Other'], { required: true }),
       choose('Blood group', 'blood_group', ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-']),
-      text('School name', 'school', { maxLength: 120 }),
-      text('Class / standard', 'class_name', { maxLength: 30 }),
-      text('Address', 'address', { maxLength: 250 }),
+      text('School name', 'school', { wide: true, maxLength: 120 }),
+      text('Class / standard', 'class_name', { wide: true, maxLength: 30 }),
+      text('Address', 'address', { wide: true, maxLength: 250 }),
       text('City', 'city', { maxLength: 60 }),
       text('Pin code', 'pin_code', { maxLength: 6, inputMode: 'numeric', pattern: '[1-9][0-9]{5}', title: '6 digits' }),
       h('div', { className: 'photo' }, field('Student photo', photoInput), preview)),
     group('Parent / guardian details',
-      text('Father name', 'father_name'), text('Mother name', 'mother_name'), text('Guardian name', 'guardian_name'),
+      text('Father name', 'father_name', { wide: true }), text('Mother name', 'mother_name', { wide: true }), text('Guardian name', 'guardian_name', { wide: true }),
       text('Mobile number', 'mobile', mobile), text('Alternate mobile', 'alt_mobile', mobile),
-      text('Email ID', 'email', { type: 'email', maxLength: 120 }), text('Emergency contact name', 'emergency_name'),
-      text('Emergency contact number', 'emergency_mobile', mobile)),
+      text('Email ID', 'email', { wide: true, type: 'email', maxLength: 120 }), text('Emergency contact name', 'emergency_name', { wide: true }),
+      text('Emergency contact number', 'emergency_mobile', { ...mobile, wide: true })),
     group('Taekwondo training details',
       readOnly('Registration date', !current ? showDate(today()) : current.registered_on ? showDate(current.registered_on) : 'Not recorded'),
-      text('Academy name', 'academy_name', { maxLength: 120, value: current ? value('academy_name') : lists.academy_name }),
+      text('Academy name', 'academy_name', { wide: true, maxLength: 120, value: current ? value('academy_name') : lists.academy_name }),
       field('Training branch', picks.branch),
       text('Joining date', 'joined_on', { type: 'date', value: current ? value('joined_on') : today() }),
       choose('Batch timing', 'batch', ['Morning', 'Evening']),
       choose('Training level', 'level', ['Beginner', 'Intermediate', 'Advanced']),
       field('Belt rank *', h('select', { name: 'belt', required: true }, options(BELTS.map(b => b.name), current?.belt ?? BELTS[0].name))),
       choose('Previous experience', 'previous_experience', ['Yes', 'No']),
-      text('Previous academy', 'previous_academy', { maxLength: 120 }),
+      text('Previous academy', 'previous_academy', { wide: true, maxLength: 120 }),
       field('Coach name', picks.coach),
-      text('Fees start from *', 'fees_from', { type: 'month', required: true, pattern: '\\d{4}-\\d{2}', placeholder: 'YYYY-MM', value: current?.fees_from ?? today().slice(0, 7) })),
+      text('Fees start from *', 'fees_from', { wide: true, type: 'month', required: true, pattern: '\\d{4}-\\d{2}', placeholder: 'YYYY-MM', value: current?.fees_from ?? today().slice(0, 7) })),
     h('p', { className: 'hint' }, 'Fields marked * are required. Months before “Fees start from” are never counted as pending.'),
     h('div', null,
       h('button', { className: 'primary' }, current ? 'Save changes' : 'Add student'),
@@ -275,7 +285,7 @@ async function registration() {
     return h('section', null, h('h2', null, title), items, add);
   };
 
-  const edit = async s => { editing = s.id; await render(); main.querySelector('[name=name]').focus(); };
+  const edit = async s => { editing = s.id; await render(); openForm(main.querySelector('form.student')); };
   const setActive = (s, active, btn) => change(btn, async () => {
     await api('PUT', 'students/' + s.id, { active });
     if (active) editing = s.id;
@@ -288,7 +298,7 @@ async function registration() {
     const found = students.filter(s => matches(s, search))
       .sort((a, b) => b.active - a.active);
     list.replaceChildren(table(['Name', 'Age', 'Gender', 'Belt', 'Branch', 'Batch', 'Coach', 'Mobile', 'Fees', ''],
-      found.map(s => row(nameOf(s), num(String(s.age)), s.gender, belt(s.belt), s.branch || '–', s.batch || '–', s.coach || '–', num(s.mobile || '–'),
+      found.map(s => row(nameOf(s), num(String(s.age)), s.gender, belt(s.belt), s.branch || '–', s.batch || '–', s.coach || '–', s.mobile ? h('a', { className: 'num', href: 'tel:' + s.mobile }, s.mobile) : '–',
         !s.active ? h('span', { className: 'muted' }, 'Left')
           : s.unpaid.length ? h('span', { className: 'tag solid' }, 'Pending') : h('span', { className: 'tag' }, 'Paid'),
         actions(
@@ -305,7 +315,9 @@ async function registration() {
 
   return [
     h('h1', null, 'Student Registration'),
-    h('h2', null, current ? `Edit ${current.name}` : 'New student'), form,
+    // Phones start with the student list; the long form opens on a tap.
+    h('details', { open: !phone.matches || !!current || !students.length },
+      h('summary', null, h('h2', null, current ? `Edit ${current.name}` : 'New student')), form),
     h('h2', null, 'Students'),
     h('div', { className: 'toolbar' }, field('Search by name or student ID', h('input', { type: 'search', value: search, oninput: e => { search = e.target.value; pageAt = {}; draw(); } }))),
     list,
@@ -346,7 +358,7 @@ async function attendance() {
       update();
     };
     const remarks = h('input', {
-      maxLength: 200, className: 'remarks', 'aria-label': `Remarks for ${s.name}`,
+      maxLength: 200, className: 'remarks', placeholder: 'Remarks', 'aria-label': `Remarks for ${s.name}`,
       onchange: () => change(remarks, () => save({ remarks: remarks.value })),
     });
     const buttons = ['present', 'absent', 'leave'].map(status => button(status[0].toUpperCase() + status.slice(1), e => {
@@ -392,7 +404,7 @@ function paymentForm(s, month, payments) {
   const own = payments.last.find(x => x.student_id === s.id);
   const fee = (label, name, value, min = '0') => field(`${label} (${CURRENCY})`, h('input', { type: 'number', name, min, step: '0.01', required: true, value }));
   const total = h('input', { readOnly: true, tabIndex: -1 });
-  const form = h('form', { className: 'fields' },
+  const form = h('form', { className: 'fields', tabIndex: -1 },
     fee('Admission fee', 'admission_fee', 0),
     fee('Monthly training fee', 'monthly_fee', (own ?? payments.last[0])?.monthly_fee ?? '', '0.01'),
     fee('Discount', 'discount', own?.discount ?? 0),
@@ -435,7 +447,8 @@ async function fees() {
         actions(button('Record payment', async () => {
           paying = s.id;
           await render();
-          main.querySelector('[name=admission_fee]')?.focus();
+          const form = main.querySelector('form.fields');
+          if (form) openForm(form);
         }, { 'aria-label': `Record payment for ${s.name}` })));
     }
     return row(nameOf(s), h('span', { className: 'tag' }, 'Paid'), num(code('R', p.receipt_no)), num(money(p.admission_fee)), num(money(p.monthly_fee)),
@@ -457,8 +470,8 @@ async function fees() {
       h('div', { className: 'choice', role: 'group', 'aria-label': 'Show' }, ['All', 'Pending', 'Paid'].map(f =>
         button(f, () => { feesFilter = f; pageAt = {}; render(); }, { 'aria-pressed': f === feesFilter }))),
       h('p', null, `${paid.size} of ${due.length} paid, ${money(total)} collected`)),
-    payer && h('h2', null, `Record payment: ${payer.name}, ${studentId(payer)}, ${showMonth(month)}`),
-    payer && paymentForm(payer, month, payments),
+    payer && h('section', null, h('h2', null, `Record payment: ${payer.name}, ${studentId(payer)}, ${showMonth(month)}`),
+      paymentForm(payer, month, payments)),
     table(['Student', 'Status', 'Receipt no.', 'Admission', 'Monthly', 'Discount', 'Total', 'Payment', 'Other pending months', ''], rows,
       due.length ? `No ${feesFilter.toLowerCase()} fees for ${showMonth(month)}.` : `No fees are due for ${showMonth(month)}.`),
   ];
@@ -534,6 +547,7 @@ async function render() {
     nodes = [h('h1', null, 'This page could not load'), h('p', null, e.message)];
   }
   if (turn !== latest) return; // a newer page was opened meanwhile
+  main.dataset.page = name;
   main.replaceChildren(...nodes.filter(Boolean));
   for (const a of document.querySelectorAll('header nav a')) {
     if (a.hash === '#' + name) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
