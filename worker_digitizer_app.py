@@ -343,20 +343,28 @@ def review_file(name):
     return send_file(folder / name)
 
 
-def keep_photo(folder, data):
-    """A new photo posted with the form replaces the draft's photo (face-cropped when a face is found)."""
-    upload_ = request.files.get("new_photo")
-    if not upload_ or not upload_.filename:
-        return None
+def face_photo(upload_):
+    """An uploaded picture -> (JPEG bytes, cropped to the face when one is found, None) or (None, problem)."""
     try:
         raw = drafts.jpeg(upload_.stream, 1200)
     except ValueError:
-        return "That photo could not be read. Choose a JPG or PNG picture."
+        return None, "That photo could not be read. Choose a JPG or PNG picture."
     import cv2
     import numpy as np
     from wd_core.photo import crop_face
     crop = crop_face(cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR), min_blur=0)[0]
-    (folder / "photo.jpg").write_bytes(raw if crop is None else cv2.imencode(".jpg", crop)[1].tobytes())
+    return (raw if crop is None else cv2.imencode(".jpg", crop)[1].tobytes()), None
+
+
+def keep_photo(folder, data):
+    """A new photo posted with the form replaces the draft's photo."""
+    upload_ = request.files.get("new_photo")
+    if not upload_ or not upload_.filename:
+        return None
+    picture, problem = face_photo(upload_)
+    if problem:
+        return problem
+    (folder / "photo.jpg").write_bytes(picture)
     data["photo"] = {"file": "photo.jpg", "label": "uploaded photo"}
     return None
 
@@ -519,16 +527,28 @@ def photo_of(worker_id):
     return doc.data if doc else None
 
 
-def worker_page(record, error=None, status=200, remark_error=None):
+def worker_page(record, errors=None, duplicate=None, status=200):
+    """View mode shows the record; edit mode (?edit=1, or after a refused save) is one form for all of it."""
     from wd_core.pdf import FULL_WIDTH, SECTIONS
     reveal = request.args.get("reveal")
     values = dict(record["values"])
     if not reveal:
         values["aadhaar_no"] = V.mask_aadhaar(values.get("aadhaar_no", ""))
-    return render_template("worker.html", tab="workers", w=record, values=values, reveal=reveal, error=error,
-                           sections=SECTIONS, wide=FULL_WIDTH, has_photo=photo_of(record["id"]) is not None,
-                           saved=request.args.get("saved"), remarks=REMARKS, remark_error=remark_error,
-                           remark_form=request.form if remark_error else values, today_iso=today().isoformat()), status
+    editing = errors is not None or request.args.get("edit") == "1"
+    options, chosen = [], record["client_company_id"]
+    if editing:
+        options = active_companies()
+        if chosen and not any(c["id"] == chosen for c in options):
+            options.append({"id": chosen, "name": record["company"]})   # deactivated: may stay as it is
+        if errors is not None:
+            values.update({k: v for k, v in request.form.items() if k in FIELD_BY_KEY})
+            chosen = to_int(request.form.get("client_company_id")) or chosen
+    name = record["values"].get("name") or "Worker " + record["code"]
+    return render_template("worker.html", tab="workers", w=record, name=name, values=values, reveal=reveal,
+                           editing=editing, errors=errors or {}, duplicate=duplicate, companies=options,
+                           chosen=chosen, sections=SECTIONS, wide=FULL_WIDTH, remarks=REMARKS,
+                           marital=MARITAL_OPTIONS, has_photo=photo_of(record["id"]) is not None,
+                           saved=request.args.get("saved"), today_iso=today().isoformat()), status
 
 
 @app.get("/workers/<int:worker_id>")
@@ -553,38 +573,80 @@ def worker_pdf(worker_id):
                     headers={"Content-Disposition": f"attachment; filename=worker_{re.sub('[^A-Za-z0-9-]', '', record['code']) or worker_id}.pdf"})
 
 
+def edited_values(record, form):
+    """({field: new value}, {field: problem}) for what the edit form changed. A value left alone keeps its
+    status; a field that is not sent is not touched."""
+    old, changes, errors = record["values"], {}, {}
+    for key, *_ in FIELDS:
+        if key == "company" or key not in form:
+            continue
+        value = form[key].strip()
+        if key == "end_date":
+            value = to_dmy(value)
+        if key == "aadhaar_no" and value == V.mask_aadhaar(old.get(key, "")):
+            continue   # the masked number was sent back untouched
+        if value == old.get(key, ""):
+            continue
+        changes[key] = value
+        if len(value) > MAX_VALUE:
+            errors[key] = f"Use at most {MAX_VALUE} characters."
+        elif not value and FIELD_BY_KEY[key]["required"]:
+            errors[key] = f"{LABELS[key]} cannot be left empty."
+        elif value and FIELD_BY_KEY[key]["type"] == "date":
+            ok, norm = V.parse_date(value)
+            if ok and len(value) <= 20:
+                changes[key] = norm
+            else:
+                errors[key] = "Use DD/MM/YYYY."
+        elif value and key == "current_salary" and A.parse_amount(value) is None:
+            errors[key] = "Enter the salary as a number."
+        elif value and key == "marital_status" and value not in MARITAL_OPTIONS:
+            errors[key] = "Choose from the list."
+        elif key == "remark" and value not in REMARKS:
+            errors[key] = "Choose Working, On Leave or Left."
+    if ("remark" in changes or "end_date" in changes) and not errors.keys() & {"remark", "end_date"}:
+        remark = form.get("remark", old.get("remark"))
+        end = changes.get("end_date", old.get("end_date", ""))
+        if remark != "Left" and end and end_reached(end, today()):   # it would silently stay Left
+            errors["remark"] = (f"The end date {end} has passed, so this worker counts as Left. "
+                                "Clear the end date or enter a later one, then save.")
+        changes["remark"] = remark
+    return changes, errors
+
+
 @app.post("/workers/<int:worker_id>/edit")
 def worker_edit(worker_id):
     record = own_worker(worker_id)
-    new = {k: request.form.get(k, "").strip() for k in ("current_salary", "pf_no", "esic_no")}
-    if new["current_salary"] and A.parse_amount(new["current_salary"]) is None:
-        return worker_page(record, "Enter the salary as a number.", 422)
-    if any(len(v) > MAX_VALUE for v in new.values()):
-        return worker_page(record, f"Use at most {MAX_VALUE} characters.", 422)
-    A.save_field_values(g.db, g.cid, worker_id, new)
-    return redirect(url_for("worker", worker_id=worker_id, saved=1), 303)
+    changes, errors = edited_values(record, request.form)
+    company = None
+    if "client_company_id" in request.form:
+        wanted = to_int(request.form["client_company_id"])
+        if wanted != record["client_company_id"]:
+            company = active_company(wanted)
+            if company is None:
+                errors["company"] = "Choose a company."
+    duplicate = duplicate_of(changes["aadhaar_no"]) if changes.get("aadhaar_no") else None
+    if duplicate and request.form.get("duplicate_ok") != duplicate["number"]:
+        errors["aadhaar_no"] = f"This Aadhaar number is already saved as worker {duplicate['code']}."
+    picture, upload_ = None, request.files.get("new_photo")
+    if upload_ and upload_.filename:
+        picture, problem = face_photo(upload_)
+        if problem:
+            errors["photo"] = problem
+    if errors:
+        return worker_page(record, errors, duplicate, 422)
 
-
-@app.post("/workers/<int:worker_id>/remark")
-def worker_remark(worker_id):
-    record = own_worker(worker_id)
-    remark = request.form.get("remark")
-    end = to_dmy(request.form.get("end_date", "").strip())
-    error = None
-    if remark not in REMARKS:
-        error = "Choose Working, On Leave or Left."
-    elif end:
-        ok, norm = V.parse_date(end)
-        if not ok or len(end) > 20:
-            error = "Choose a valid end date, or clear it."
-        else:
-            end = norm
-            if remark != "Left" and end_reached(end, today()):   # it would silently stay Left
-                error = (f"The end date {end} has passed, so this worker counts as Left. "
-                         "Clear the end date or enter a later one, then save.")
-    if error:
-        return worker_page(record, status=422, remark_error=error)
-    A.save_field_values(g.db, g.cid, worker_id, {"remark": remark, "end_date": end})
+    if company:   # a corrected company gets a code with its own letters
+        g.db.query(db.Worker).filter_by(id=worker_id, company_id=g.cid).update({"client_company_id": company["id"]})
+        code = g.db.query(db.WorkerCode).filter_by(worker_id=worker_id, company_id=g.cid).first()
+        if code and code.prefix != db.code_prefix(company["name"]):
+            g.db.delete(code)
+    if picture:
+        g.db.query(db.Document).filter_by(company_id=g.cid, worker_id=worker_id, type="photo").delete()
+        g.db.add(db.Document(company_id=g.cid, worker_id=worker_id, type="photo",
+                             data=drafts.jpeg(io.BytesIO(picture), 400, 85)))
+    A.save_field_values(g.db, g.cid, worker_id, changes)   # commits the company and photo too
+    give_codes()
     return redirect(url_for("worker", worker_id=worker_id, saved=1), 303)
 
 

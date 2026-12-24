@@ -61,14 +61,18 @@ button.link { border: 0; background: none; text-decoration: underline; padding: 
 button:disabled { opacity: .6; cursor: progress; }
 .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 form.inline { display: inline-block; }
+.switch { display: inline-flex; gap: 4px; padding: 4px; margin: 0 0 1rem; background: var(--card); border: 1.5px solid var(--accent); border-radius: 999px; }
+.switch a { display: flex; align-items: center; justify-content: center; min-width: 6rem; min-height: 44px; border-radius: 999px; font-weight: 700; text-decoration: none; }
+.switch a[aria-current] { background: var(--accent); color: #ffffff; }
+.grid > .wide { grid-column: 1 / -1; }
 fieldset.day { padding: .75rem 1rem; margin: .6rem 0; }
 fieldset.day legend { font-size: 1rem; }
 .dayfields { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); gap: 0 .75rem; }
 .ink.wide { max-height: none; width: 100%; max-width: 700px; }
 input.doubt { border: 3px dashed var(--accent) !important; }
 td form { margin: .15rem 0; }
-.datefield { display: flex; gap: .5rem; align-items: center; }
-.datefield input { flex: 1; min-width: 0; }
+.datefield { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.datefield input { flex: 1 1 11rem; min-width: 0; }
 
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 0 1.25rem; }
 .field { padding: .25rem 0 1rem; border-bottom: 1px solid var(--edge); }

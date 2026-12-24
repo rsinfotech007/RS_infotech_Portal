@@ -10,7 +10,7 @@ API, no cloud OCR, no outside network call.
 - **Upload**: choose the company first, then add pictures (JPG, PNG or WebP; at most 10 pictures and 20 MB a time).
 - **Review**: values to check come first, with the handwritten line or the source document beside them. Required:
   the company, the fields printed on the form, and the worker's permission.
-- **Worker codes**: each saved worker gets a permanent code from the company's first four letters and a\n  running number, for example ABCD-03. Companies with the same four letters share one numbering.\n- **Workers**: search, filters, CSV export, one-page PDF with Hindi labels. On a worker's page, change the remark
+- **Worker codes**: each saved worker gets a permanent code from the company's first four letters and a\n  running number, for example ABCD-03. Companies with the same four letters share one numbering.\n- **Editing a saved worker**: the View / Edit switch on the worker's page makes every field and the photo\n  editable, with one Save. Correcting the company to one with other letters gives the worker a new code.\n- **Workers**: search, filters, CSV export, one-page PDF with Hindi labels. On a worker's page, change the remark
   (Working, On Leave, Left) and end date, and edit salary, PF and ESIC numbers.
   Aadhaar numbers are masked unless you ask to see them.
 - **Attendance**: In / Out / Clear for today, Working or Holiday (Sundays start as Holiday), and a month view per

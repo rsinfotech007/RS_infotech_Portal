@@ -62,7 +62,7 @@ def test_another_portal_company_gets_404_on_every_record_url(engine, make_client
             tried += 1
             r = outsider.open(url, method=method, data={"remark": "Left", "active": "0"})
             assert r.status_code == 404, (method, url, r.status_code)
-    assert tried >= 16
+    assert tried >= 15
     for url in ("/", "/workers", "/workers?q=Hidden", "/workers.csv?reveal=1", "/attendance",
                 "/accuracy", "/review", f"/attendance?client={client_company}"):
         body = text(outsider.get(url))
@@ -316,23 +316,23 @@ def test_attendance_company_filter_and_a_month_without_salary(engine, make_clien
 def test_remark_can_be_changed_on_the_worker_page(engine, make_client, clock):
     worker = add_worker(engine, "Asha Devi")
     c = make_client()
-    page = text(c.get(f"/workers/{worker}"))
-    assert f'action="/workers/{worker}/remark"' in page and "<option selected>Working</option>" in page
+    page = text(c.get(f"/workers/{worker}?edit=1"))
+    assert f'action="/workers/{worker}/edit"' in page and "<option selected>Working</option>" in page
     for remark in ("On Leave", "Left", "Working"):
-        assert c.post(f"/workers/{worker}/remark", data={"remark": remark}).status_code == 303
-        assert f"<option selected>{remark}</option>" in text(c.get(f"/workers/{worker}"))
+        assert c.post(f"/workers/{worker}/edit", data={"remark": remark}).status_code == 303
+        assert f"<option selected>{remark}</option>" in text(c.get(f"/workers/{worker}?edit=1"))
         assert ("Asha Devi" in text(c.get("/attendance"))) == (remark == "Working")   # only Working is marked
-    assert c.post(f"/workers/{worker}/remark", data={"remark": "Gone"}).status_code == 422
-    assert c.post(f"/workers/{worker}/remark", data={"remark": "Left", "end_date": "soon"}).status_code == 422
+    assert c.post(f"/workers/{worker}/edit", data={"remark": "Gone"}).status_code == 422
+    assert c.post(f"/workers/{worker}/edit", data={"remark": "Left", "end_date": "soon"}).status_code == 422
 
 
 def test_a_passed_end_date_is_not_silently_overridden(engine, make_client, clock):
     worker = add_worker(engine, remark="Left", end_date="01/12/2026")
     c = make_client()
-    r = c.post(f"/workers/{worker}/remark", data={"remark": "Working", "end_date": "01/12/2026"})
+    r = c.post(f"/workers/{worker}/edit", data={"remark": "Working", "end_date": "01/12/2026"})
     assert r.status_code == 422 and "has passed" in text(r)
-    assert c.post(f"/workers/{worker}/remark", data={"remark": "Working", "end_date": ""}).status_code == 303
-    assert "<option selected>Working</option>" in text(c.get(f"/workers/{worker}"))
+    assert c.post(f"/workers/{worker}/edit", data={"remark": "Working", "end_date": ""}).status_code == 303
+    assert "<option selected>Working</option>" in text(c.get(f"/workers/{worker}?edit=1"))
 
 
 
@@ -353,7 +353,7 @@ def test_month_view_names_sundays(engine, make_client, clock):
 def test_rejected_remark_keeps_the_choice_and_left_workers_keep_their_history(engine, make_client, clock):
     worker = add_worker(engine, remark="Left", end_date="01/12/2026")
     c = make_client()
-    r = c.post(f"/workers/{worker}/remark", data={"remark": "On Leave", "end_date": "01/12/2026"})
+    r = c.post(f"/workers/{worker}/edit", data={"remark": "On Leave", "end_date": "01/12/2026"})
     assert "<option selected>On Leave</option>" in text(r)
     assert f'href="/attendance/{worker}"' in text(c.get(f"/workers/{worker}"))
     assert c.get(f"/attendance/{worker}").status_code == 200
@@ -362,22 +362,22 @@ def test_rejected_remark_keeps_the_choice_and_left_workers_keep_their_history(en
 def test_end_date_comes_from_the_calendar_and_today_marks_the_last_day(engine, make_client, clock):
     worker = add_worker(engine, "Asha Devi")
     c = make_client()
-    page = text(c.get(f"/workers/{worker}"))
+    page = text(c.get(f"/workers/{worker}?edit=1"))
     assert 'type="date"' in page and 'data-today="2026-12-09"' in page and 'data-end="today"' in page
     # what the Today button sends: today's date from the calendar field, with the remark Left
-    assert c.post(f"/workers/{worker}/remark", data={"remark": "Left", "end_date": "2026-12-09"}).status_code == 303
+    assert c.post(f"/workers/{worker}/edit", data={"remark": "Left", "end_date": "2026-12-09"}).status_code == 303
     assert query(engine, db.FieldValue, worker_id=worker, field="end_date")[0].value == "09/12/2026"
-    page = text(c.get(f"/workers/{worker}"))
+    page = text(c.get(f"/workers/{worker}?edit=1"))
     assert 'value="2026-12-09"' in page and "<option selected>Left</option>" in page
     assert "Asha Devi" not in text(c.get("/attendance"))
     # a later date from the calendar keeps the worker on the roster until that day
-    assert c.post(f"/workers/{worker}/remark", data={"remark": "Working", "end_date": "2026-12-20"}).status_code == 303
+    assert c.post(f"/workers/{worker}/edit", data={"remark": "Working", "end_date": "2026-12-20"}).status_code == 303
     assert query(engine, db.FieldValue, worker_id=worker, field="end_date")[0].value == "20/12/2026"
     assert "Asha Devi" in text(c.get("/attendance"))
     # a calendar date up to today cannot be combined with Working
-    r = c.post(f"/workers/{worker}/remark", data={"remark": "Working", "end_date": "2026-12-09"})
+    r = c.post(f"/workers/{worker}/edit", data={"remark": "Working", "end_date": "2026-12-09"})
     assert r.status_code == 422 and 'value="2026-12-09"' in text(r)
-    assert c.post(f"/workers/{worker}/remark", data={"remark": "Left", "end_date": "2026-02-30"}).status_code == 422
+    assert c.post(f"/workers/{worker}/edit", data={"remark": "Left", "end_date": "2026-02-30"}).status_code == 422
 
 
 # ---------- attendance register ----------
@@ -622,3 +622,79 @@ def test_saving_shows_the_new_code_and_shared_letters_never_repeat(engine, make_
     r = c.post("/review/save", data={**record(), "draft": draft, "client_company_id": str(two)})
     assert r.status_code == 303
     assert "Saved as worker SAMP-02" in text(c.get(r.headers["Location"]))
+
+
+# ---------- view / edit on the worker page ----------
+def saved_values(engine, worker):
+    return {f.field: (f.value, f.status) for f in query(engine, db.FieldValue, worker_id=worker)}
+
+
+def test_view_shows_and_edit_mode_edits_every_field(engine, make_client):
+    mine = add_company(engine)
+    worker = add_worker(engine, "Asha", client_company_id=mine)
+    c = make_client()
+    view = text(c.get(f"/workers/{worker}"))
+    assert "<input" not in view and "<select" not in view and "?edit=1" in view
+    edit = text(c.get(f"/workers/{worker}?edit=1"))
+    for key, *_ in web.FIELDS:
+        assert f'name="{"client_company_id" if key == "company" else key}"' in edit, key
+    assert 'name="new_photo"' in edit
+
+
+def test_editing_saves_only_what_changed(engine, make_client):
+    mine = add_company(engine)
+    worker = add_worker(engine, "Asha", client_company_id=mine, aadhaar_no="123412341234", mobile="9000000000")
+    before = saved_values(engine, worker)
+    c = make_client()
+    page = text(c.get(f"/workers/{worker}?edit=1"))
+    assert "XXXX XXXX 1234" in page and "123412341234" not in page
+    form = {"name": "Asha Devi", "dob": "1-2-1990", "bank_name": "Test Bank", "mobile": "9000000000",
+            "aadhaar_no": "XXXX XXXX 1234", "client_company_id": str(mine)}
+    assert c.post(f"/workers/{worker}/edit", data=form).status_code == 303
+    after = saved_values(engine, worker)
+    assert after["name"] == ("Asha Devi", "manual") and after["dob"] == ("01/02/1990", "manual")
+    assert after["bank_name"] == ("Test Bank", "manual")
+    assert after["aadhaar_no"] == before["aadhaar_no"] and after["mobile"] == before["mobile"]
+    assert "Changes saved" in text(c.get(f"/workers/{worker}?saved=1"))
+
+
+def test_a_bad_edit_saves_nothing_and_keeps_what_was_typed(engine, make_client):
+    mine, closed = add_company(engine), add_company(engine, name="Closed", active=False)
+    add_worker(engine, "Other", aadhaar_no="999988887777")
+    worker = add_worker(engine, "Asha", client_company_id=mine)
+    before = saved_values(engine, worker)
+    c = make_client()
+    r = c.post(f"/workers/{worker}/edit", data={"name": "", "dob": "soon", "bank_name": "Typed Bank",
+                                               "client_company_id": str(closed)})
+    body = text(r)
+    assert r.status_code == 422 and "cannot be left empty" in body and "Use DD/MM/YYYY" in body
+    assert "Choose a company" in body and 'value="Typed Bank"' in body
+    assert saved_values(engine, worker) == before
+    r = c.post(f"/workers/{worker}/edit", data={"aadhaar_no": "999988887777"})
+    assert r.status_code == 422 and "already saved as worker" in text(r)
+    assert c.post(f"/workers/{worker}/edit",
+                  data={"aadhaar_no": "999988887777", "duplicate_ok": "999988887777"}).status_code == 303
+
+
+def test_correcting_the_company_gives_a_code_with_its_letters(engine, make_client):
+    wrong, right = add_company(engine, name="Wrong Co"), add_company(engine, name="Right Co")
+    add_worker(engine, "Already There", client_company_id=right)
+    worker = add_worker(engine, "Asha", client_company_id=wrong)
+    c = make_client()
+    assert "Code WRON-01" in text(c.get(f"/workers/{worker}"))
+    assert c.post(f"/workers/{worker}/edit", data={"client_company_id": str(right)}).status_code == 303
+    assert "Code RIGH-02" in text(c.get(f"/workers/{worker}"))
+
+
+def test_a_deactivated_company_can_stay_and_the_photo_can_be_replaced(engine, make_client):
+    mine = add_company(engine, name="Gone Co")
+    worker = add_worker(engine, "Asha", client_company_id=mine)
+    set_active(mine, False)
+    c = make_client()
+    assert f'<option value="{mine}" selected' in text(c.get(f"/workers/{worker}?edit=1"))
+    for _ in range(2):   # a second photo replaces the first
+        r = c.post(f"/workers/{worker}/edit", data={"client_company_id": str(mine),
+                                                   "new_photo": (io.BytesIO(synthetic.form()), "p.png")})
+        assert r.status_code == 303, text(r)
+    assert len(query(engine, db.Document, worker_id=worker)) == 1
+    assert query(engine, db.Worker)[0].client_company_id == mine

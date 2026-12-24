@@ -109,7 +109,7 @@
     show();
   });
 
-  // Worker page: Today fills the last day, and any date up to today means the worker has left.
+  // Worker edit mode: Today fills the last day, and any date up to today means the worker has left.
   var endDate = document.getElementById("end_date"), remarkBox = document.getElementById("remark");
   if (endDate && remarkBox) {
     var leftIfPast = function () { if (endDate.value && endDate.value <= endDate.dataset.today) remarkBox.value = "Left"; };

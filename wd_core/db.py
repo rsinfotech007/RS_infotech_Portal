@@ -228,5 +228,5 @@ def worker_records(s, company_id, today, worker_id=None, company_name=None):
         v["remark"] = effective_remark(v.get("remark"), v.get("end_date"), today)
         out.append({"id": w.id, "client_company_id": w.client_company_id, "company": v["company"],
                     "values": v, "status": status.get(w.id, {}),
-                    "code": codes.get(w.id) or f"#{w.id}"})
+                    "code": codes.get(w.id, "-")})   # never the database row number
     return out

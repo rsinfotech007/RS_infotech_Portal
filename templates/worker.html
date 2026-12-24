@@ -1,44 +1,26 @@
 {% extends "base.html" %}
 {% from "_ui.html" import status %}
-{% block title %}{{ values.get("name") or "Worker " ~ w.code }}{% endblock %}
+{% block title %}{{ name }}{% endblock %}
 {% block body %}
 <p><a href="{{ url_for('workers') }}">Back to all workers</a></p>
 <div class="who">
   {% if has_photo %}<img class="photo" src="{{ url_for('worker_photo', worker_id=w.id) }}" alt="Photo of the worker">{% endif %}
-  <div><h1>{{ values.get("name") or "Worker " ~ w.code }}</h1>
-    <p>Code {{ w.code }}{% for x in [w.company, values.get("designation"), values.get("remark")] if x %} &middot; {{ x }}{% endfor %}</p></div>
+  <div><h1>{{ name }}</h1>
+    <p>Code {{ w.code }}{% for x in [w.company, w["values"].get("designation"), w["values"].get("remark")] if x %} &middot; {{ x }}{% endfor %}</p></div>
 </div>
-{% if saved %}<p class="notice ok" role="status">Changes saved.</p>{% endif %}
-{% if error %}<p class="notice bad" role="alert">{{ error }}</p>{% endif %}
+<nav class="switch" aria-label="View or edit">
+  <a href="{{ url_for('worker', worker_id=w.id, reveal=reveal or None) }}"{% if not editing %} aria-current="page"{% endif %}>View</a>
+  <a href="{{ url_for('worker', worker_id=w.id, edit=1, reveal=reveal or None) }}"{% if editing %} aria-current="page"{% endif %}>Edit</a>
+</nav>
+{% if saved and not editing %}<p class="notice ok" role="status">Changes saved.</p>{% endif %}
 <p class="row">
   <a class="btn primary" href="{{ url_for('worker_pdf', worker_id=w.id, reveal=reveal or None) }}">Print (download PDF)</a>
   <a class="btn" href="{{ url_for('attendance_month', worker_id=w.id) }}">Attendance and pay</a>
-  {% if reveal %}<a class="btn" href="{{ url_for('worker', worker_id=w.id) }}">Hide Aadhaar number</a>
-  {% else %}<a class="btn" href="{{ url_for('worker', worker_id=w.id, reveal=1) }}">Show full Aadhaar number</a>{% endif %}
+  {% if reveal %}<a class="btn" href="{{ url_for('worker', worker_id=w.id, edit=1 if editing else None) }}">Hide Aadhaar number</a>
+  {% else %}<a class="btn" href="{{ url_for('worker', worker_id=w.id, reveal=1, edit=1 if editing else None) }}">Show full Aadhaar number</a>{% endif %}
 </p>
-<form class="card" method="post" action="{{ url_for('worker_remark', worker_id=w.id) }}">
-  <h2>Remark</h2>
-  {% if remark_error %}<p class="notice bad" role="alert">{{ remark_error }}</p>{% endif %}
-  <div class="grid">
-    <div><label for="remark">Remark</label>
-      <select id="remark" name="remark">{% for r in remarks %}<option{% if r == remark_form.get("remark") %} selected{% endif %}>{{ r }}</option>{% endfor %}</select></div>
-    <div><label for="end_date">End date (last day) <span class="hint">optional</span></label>
-      <div class="datefield">
-        <input id="end_date" name="end_date" type="date" data-today="{{ today_iso }}" value="{{ remark_form.get('end_date', '')|iso_date }}">
-        <button type="button" data-end="today">Today</button>
-        <button type="button" data-end="clear">Clear</button>
-      </div></div>
-  </div>
-  <p><button class="primary">Save remark</button></p>
-</form>
-<details class="card"{% if error %} open{% endif %}><summary>Edit salary, PF and ESIC numbers</summary>
-  <form method="post" action="{{ url_for('worker_edit', worker_id=w.id) }}">
-    <label for="current_salary">Current salary</label><input id="current_salary" name="current_salary" maxlength="500" value="{{ values.get('current_salary', '') }}">
-    <label for="pf_no">PF number</label><input id="pf_no" name="pf_no" maxlength="500" value="{{ values.get('pf_no', '') }}">
-    <label for="esic_no">ESIC number</label><input id="esic_no" name="esic_no" maxlength="500" value="{{ values.get('esic_no', '') }}">
-    <p><button class="primary wide">Save changes</button></p>
-  </form>
-</details>
+
+{% if not editing %}
 {% for title, _hindi, keys in sections %}
 <section><h2 class="head">{{ title }}</h2>
   <dl class="card kv">
@@ -49,4 +31,54 @@
   </dl>
 </section>
 {% endfor %}
+{% else %}
+{% if errors %}<p class="notice bad" role="alert">Not saved yet. Fix the fields marked below.</p>{% endif %}
+<form method="post" action="{{ url_for('worker_edit', worker_id=w.id, reveal=reveal or None) }}" enctype="multipart/form-data" novalidate>
+{% for title, _hindi, keys in sections %}
+<section><h2 class="head">{{ title }}</h2>
+  <div class="card grid">
+    {% for k in keys %}
+    <div{% if k in wide or k == "end_date" %} class="wide"{% endif %}>
+      {% if k == "company" %}
+        <label for="client_company_id">Company</label>
+        <select id="client_company_id" name="client_company_id">
+          {% if not chosen %}<option value="">Select company</option>{% endif %}
+          {% for c in companies %}<option value="{{ c.id }}"{% if c.id == chosen %} selected{% endif %}>{{ c.name }}</option>{% endfor %}
+        </select>
+      {% elif k == "marital_status" %}
+        <label for="{{ k }}">{{ labels[k] }}</label>
+        <select id="{{ k }}" name="{{ k }}"><option value="">Select marital status</option>
+          {% for o in marital %}<option{% if o == values.get(k) %} selected{% endif %}>{{ o }}</option>{% endfor %}
+          {% if values.get(k) and values.get(k) not in marital %}<option selected>{{ values.get(k) }}</option>{% endif %}
+        </select>
+      {% elif k == "remark" %}
+        <label for="remark">Remark</label>
+        <select id="remark" name="remark">{% for o in remarks %}<option{% if o == values.get(k) %} selected{% endif %}>{{ o }}</option>{% endfor %}</select>
+      {% elif k == "end_date" %}
+        <label for="end_date">End date (last day) <span class="hint">optional</span></label>
+        <div class="datefield">
+          <input id="end_date" name="end_date" type="date" data-today="{{ today_iso }}" value="{{ values.get(k, '')|iso_date }}">
+          <button type="button" data-end="today">Today</button>
+          <button type="button" data-end="clear">Clear</button>
+        </div>
+      {% else %}
+        <label for="{{ k }}">{{ labels[k] }}{% if k in ("dob", "joining_date", "start_date") %} <span class="hint">DD/MM/YYYY</span>{% endif %}</label>
+        <input id="{{ k }}" name="{{ k }}" maxlength="500" value="{{ values.get(k, '') }}"{% if errors.get(k) %} aria-invalid="true"{% endif %}>
+      {% endif %}
+      {% if errors.get(k) %}<p class="error">{{ errors[k] }}</p>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endfor %}
+<section><h2 class="head">Photo</h2><div class="card">
+  <label for="new_photo">Replace the photo <span class="hint">leave empty to keep it</span></label>
+  <input id="new_photo" type="file" name="new_photo" accept="image/jpeg,image/png,image/webp">
+  {% if errors.get("photo") %}<p class="error">{{ errors["photo"] }}</p>{% endif %}
+</div></section>
+{% if duplicate %}<label class="check"><input type="checkbox" name="duplicate_ok" value="{{ duplicate.number }}"> Save this Aadhaar number anyway</label>{% endif %}
+<p class="row"><button class="primary">Save changes</button>
+  <a class="btn" href="{{ url_for('worker', worker_id=w.id, reveal=reveal or None) }}">Cancel</a></p>
+</form>
+{% endif %}
 {% endblock %}
