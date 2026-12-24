@@ -1,8 +1,8 @@
 {% extends "base.html" %}
-{% block title %}{{ w["values"].get("name") or "Worker #%d" % w.id }}{% endblock %}
+{% block title %}{{ w["values"].get("name") or "Worker " ~ w.code }}{% endblock %}
 {% block body %}
 <p><a href="{{ url_for('attendance') }}">Back to today's table</a></p>
-<h1>{{ w["values"].get("name") or "Worker #%d" % w.id }}</h1>
+<h1>{{ w["values"].get("name") or "Worker " ~ w.code }}</h1>
 {% if w.company %}<p>Company: {{ w.company }}</p>{% endif %}
 <form class="card" method="get" action="{{ url_for('attendance_month', worker_id=w.id) }}">
   <label for="month">Month</label>

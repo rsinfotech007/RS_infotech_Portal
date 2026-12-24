@@ -595,3 +595,30 @@ def test_the_foreign_key_left_by_the_old_companies_feature_is_removed(engine):
     with fresh.begin() as c:
         c.execute(sql(f"DROP TABLE {old}"))
     fresh.dispose()
+
+
+def test_each_worker_gets_a_code_from_its_company(engine, make_client):
+    abcd, other = add_company(engine, name="A.B.C.D. Works"), add_company(engine, name="Zed Co")
+    theirs = add_company(engine, 2, "ABCD Ltd")
+    add_worker(engine, "Hidden", portal_company=2, client_company_id=theirs)
+    first = add_worker(engine, "First", client_company_id=abcd)
+    add_worker(engine, "Zed One", client_company_id=other)
+    add_worker(engine, "Second", client_company_id=abcd)
+    c = make_client()
+    page = text(c.get("/workers"))
+    for code in ("ABCD-01", "ABCD-02", "ZEDC-01"):
+        assert code in page, code
+    assert "Code ABCD-01" in text(c.get(f"/workers/{first}"))
+    assert "ABCD-02" in text(c.get("/workers.csv")) and "ABCD-02" in text(c.get("/attendance"))
+    assert "1 of 3 workers" in text(c.get("/workers?q=abcd-02"))
+    assert "ABCD-01" in text(make_client(company_id=2).get("/workers"))   # each portal company counts on its own
+
+
+def test_saving_shows_the_new_code_and_shared_letters_never_repeat(engine, make_client):
+    one, two = add_company(engine, name="Sample Engineering"), add_company(engine, name="Sample Packaging")
+    add_worker(engine, "Old", client_company_id=one)
+    c = make_client()
+    draft = start_blank(c)
+    r = c.post("/review/save", data={**record(), "draft": draft, "client_company_id": str(two)})
+    assert r.status_code == 303
+    assert "Saved as worker SAMP-02" in text(c.get(r.headers["Location"]))

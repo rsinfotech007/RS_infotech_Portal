@@ -77,7 +77,7 @@
 
   <section><h2 class="head">Save</h2><div class="card">
     {% if age %}<p class="notice bad">{{ age }}</p>{% endif %}
-    {% if duplicate %}<p class="notice bad">This Aadhaar number is already saved as <a href="{{ url_for('worker', worker_id=duplicate.worker) }}">worker #{{ duplicate.worker }}</a>.</p>
+    {% if duplicate %}<p class="notice bad">This Aadhaar number is already saved as <a href="{{ url_for('worker', worker_id=duplicate.worker) }}">worker {{ duplicate.code }}</a>.</p>
     <label class="check"><input type="checkbox" name="duplicate_ok" value="{{ duplicate.number }}"> Save a second record anyway</label>{% endif %}
     <label class="check"><input type="checkbox" name="consent" value="1"> Worker has given permission to store their data for employment purposes</label>
     <p><button class="primary wide">Save worker</button></p>

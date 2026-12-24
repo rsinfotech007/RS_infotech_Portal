@@ -3,7 +3,7 @@
 {% block title %}Check {{ title }}{% endblock %}
 {% block body %}
 <p><a href="{{ url_for('attendance_month', worker_id=w.id, month=month) }}">Back to the month without saving</a></p>
-<h1>Check {{ title }}: {{ w["values"].get("name") or "Worker #%d" % w.id }}</h1>
+<h1>Check {{ title }}: {{ w["values"].get("name") or "Worker " ~ w.code }}</h1>
 <p>Nothing is saved until you press <strong>Save month</strong>. Write times like 0820 or 20:00. An Out time earlier
   than its In time counts as the next morning. Set State to Working to pay the hours of a Sunday or holiday.</p>
 {% for note in notes %}<p class="notice bad" role="alert">{{ note }}{% if errors and loop.first %} {% for n in errors %}<a href="#day{{ n }}">Day {{ n }}</a> {% endfor %}{% endif %}</p>{% endfor %}

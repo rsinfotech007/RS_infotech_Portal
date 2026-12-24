@@ -1,12 +1,12 @@
 {% extends "base.html" %}
 {% from "_ui.html" import status %}
-{% block title %}{{ values.get("name") or "Worker #%d" % w.id }}{% endblock %}
+{% block title %}{{ values.get("name") or "Worker " ~ w.code }}{% endblock %}
 {% block body %}
 <p><a href="{{ url_for('workers') }}">Back to all workers</a></p>
 <div class="who">
   {% if has_photo %}<img class="photo" src="{{ url_for('worker_photo', worker_id=w.id) }}" alt="Photo of the worker">{% endif %}
-  <div><h1>{{ values.get("name") or "Worker #%d" % w.id }}</h1>
-    <p>Worker #{{ w.id }}{% for x in [w.company, values.get("designation"), values.get("remark")] if x %} &middot; {{ x }}{% endfor %}</p></div>
+  <div><h1>{{ values.get("name") or "Worker " ~ w.code }}</h1>
+    <p>Code {{ w.code }}{% for x in [w.company, values.get("designation"), values.get("remark")] if x %} &middot; {{ x }}{% endfor %}</p></div>
 </div>
 {% if saved %}<p class="notice ok" role="status">Changes saved.</p>{% endif %}
 {% if error %}<p class="notice bad" role="alert">{{ error }}</p>{% endif %}

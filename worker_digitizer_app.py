@@ -170,7 +170,16 @@ def company_name(company_id):
     return found["name"] if found else "Unknown company"
 
 
+def known_company(company_id):
+    return next((c["name"] for c in portal_companies() if c["id"] == company_id), None)
+
+
+def give_codes():
+    db.assign_codes(g.db, g.cid, known_company)
+
+
 def own_worker(worker_id):
+    give_codes()
     found = db.worker_records(g.db, g.cid, today(), worker_id, company_name)
     return found[0] if found else abort(404)
 
@@ -263,7 +272,9 @@ def source_picture(data, key):
 
 def review_page(data, errors=None, field_errors=None, duplicate=None, status=200):
     if data is None:
-        return render_template("review_empty.html", tab="review", saved=request.args.get("saved", type=int),
+        saved = request.args.get("saved", type=int)
+        done = db.worker_records(g.db, g.cid, today(), saved, company_name) if saved else []
+        return render_template("review_empty.html", tab="review", saved=done[0] if done else None,
                                expired=request.args.get("expired")), status
     own_words()
     fields = data["fields"]
@@ -300,7 +311,10 @@ def duplicate_of(aadhaar):
     if not number:
         return None
     found = g.db.query(db.FieldValue.worker_id).filter_by(company_id=g.cid, field="aadhaar_no", value=aadhaar).first()
-    return {"worker": found[0], "number": aadhaar} if found else None
+    if not found:
+        return None
+    return {"worker": found[0], "number": aadhaar,
+            "code": db.worker_records(g.db, g.cid, today(), found[0])[0]["code"]}
 
 
 @app.get("/review")
@@ -411,7 +425,7 @@ def review_save():
         errors.append("Not saved yet. Tick the permission box.")
     duplicate = duplicate_of(final["aadhaar_no"]["value"])
     if duplicate and form.get("duplicate_ok") != duplicate["number"]:
-        errors.append(f"This Aadhaar number is already saved as worker #{duplicate['worker']}. "
+        errors.append(f"This Aadhaar number is already saved as worker {duplicate['code']}. "
                       "Tick the box above Save if you want a second record.")
     if errors:
         return review_page(data, errors, field_errors, duplicate, 422)
@@ -439,6 +453,7 @@ def review_save():
             g.db.add(db.DictionaryWord(company_id=g.cid, list_name=key, value=value))
     worker_id = worker.id
     g.db.commit()
+    give_codes()
     drafts.discard(tmp_root(), g.cid, g.uid)
     return redirect(url_for("review", saved=worker_id), 303)
 
@@ -446,6 +461,7 @@ def review_save():
 # ---------- workers ----------
 def filtered_workers():
     """shortcut: filters in Python over one company's workers; move into SQL if a company passes a few thousand."""
+    give_codes()
     records = db.worker_records(g.db, g.cid, today(), company_name=company_name)
     total = len(records)
     for r in records:
@@ -458,7 +474,7 @@ def filtered_workers():
     if f["q"]:
         q = f["q"].lower()
         records = [r for r in records if q in " ".join(
-            [str(r["id"])] + [V.mask_aadhaar(v) if k == "aadhaar_no" else v for k, v in r["values"].items()]).lower()]
+            [r["code"]] + [V.mask_aadhaar(v) if k == "aadhaar_no" else v for k, v in r["values"].items()]).lower()]
     if f["remark"]:
         records = [r for r in records if r["values"]["remark"] in f["remark"]]
     if f["client"]:
@@ -488,12 +504,12 @@ def workers_csv():
     records, _total, f = filtered_workers()
     out = io.StringIO()
     writer = csv.writer(out)
-    writer.writerow(["No."] + [LABELS[k] for k, *_ in FIELDS])
+    writer.writerow(["Code"] + [LABELS[k] for k, *_ in FIELDS])
     for r in records:
         row = dict(r["values"])
         if not f["reveal"]:
             row["aadhaar_no"] = V.mask_aadhaar(row.get("aadhaar_no", ""))
-        writer.writerow([r["id"]] + [csv_cell(row.get(k)) for k, *_ in FIELDS])
+        writer.writerow([csv_cell(r["code"])] + [csv_cell(row.get(k)) for k, *_ in FIELDS])
     return Response("﻿" + out.getvalue(), mimetype="text/csv",   # the BOM makes Excel read Hindi correctly
                     headers={"Content-Disposition": "attachment; filename=workers.csv"})
 
@@ -531,10 +547,10 @@ def worker_photo(worker_id):
 def worker_pdf(worker_id):
     record = own_worker(worker_id)
     from wd_core.pdf import build_pdf
-    data = build_pdf({k: record["values"].get(k, "") for k, *_ in FIELDS}, LABELS, photo_of(worker_id), worker_id,
+    data = build_pdf({k: record["values"].get(k, "") for k, *_ in FIELDS}, LABELS, photo_of(worker_id), record["code"],
                      mask=None if request.args.get("reveal") else V.mask_aadhaar)
     return Response(data, mimetype="application/pdf",
-                    headers={"Content-Disposition": f"attachment; filename=worker_{worker_id}.pdf"})
+                    headers={"Content-Disposition": f"attachment; filename=worker_{re.sub('[^A-Za-z0-9-]', '', record['code']) or worker_id}.pdf"})
 
 
 @app.post("/workers/<int:worker_id>/edit")
@@ -583,6 +599,7 @@ def settings():
 def attendance():
     day = today()
     client = request.args.get("client", type=int)
+    give_codes()
     shown, page, pages = paged(A.roster(g.db, g.cid, client, day, company_name=company_name))
     rows = []
     now = A.now_ist()

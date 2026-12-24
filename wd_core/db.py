@@ -7,7 +7,8 @@ import threading
 import weakref
 from datetime import datetime
 from sqlalchemy import (Boolean, Column, Date, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text,
-                        UniqueConstraint, inspect, text)
+                        UniqueConstraint, func, inspect, text)
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, declarative_base
 from .employment import effective_remark
 
@@ -37,6 +38,17 @@ class Worker(Base):
     client_company_id = Column(Integer, nullable=True, index=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     consent = Column(Boolean, default=False)
+
+
+class WorkerCode(Base):
+    """A worker's permanent code, e.g. ABCD-03: the company's first four letters and a running number.
+    Kept in its own table so an installed database needs no change to the workers table."""
+    __tablename__ = PREFIX + "worker_codes"
+    __table_args__ = (UniqueConstraint("company_id", "prefix", "seq", name=PREFIX + "code"), OPTS)
+    worker_id = Column(Integer, ForeignKey(PREFIX + "workers.id"), primary_key=True, autoincrement=False)
+    company_id = _company()
+    prefix = Column(String(8), nullable=False)
+    seq = Column(Integer, nullable=False)
 
 
 class Document(Base):
@@ -169,6 +181,34 @@ def session(engine):
     return Session(engine)
 
 
+def code_prefix(name):
+    return "".join(ch for ch in name if ch.isalpha())[:4].upper() or "WKR"
+
+
+def assign_codes(s, company_id, company_name):
+    """Give each saved worker that has no code the next number for its company, oldest first.
+    company_name: id -> name, or None when the portal does not list it (that worker waits).
+    Companies sharing the same four letters share one numbering, so a code is never used twice."""
+    waiting = s.query(Worker.id, Worker.client_company_id) \
+        .outerjoin(WorkerCode, WorkerCode.worker_id == Worker.id) \
+        .filter(Worker.company_id == company_id, WorkerCode.worker_id.is_(None)).order_by(Worker.id).all()
+    for worker_id, client_company_id in waiting:
+        name = company_name(client_company_id)
+        if not name:
+            continue
+        prefix = code_prefix(name)
+        for _attempt in range(3):   # two saves at the same moment can pick the same number
+            last = s.query(func.max(WorkerCode.seq)).filter_by(company_id=company_id, prefix=prefix).scalar() or 0
+            s.add(WorkerCode(worker_id=worker_id, company_id=company_id, prefix=prefix, seq=last + 1))
+            try:
+                s.commit()
+                break
+            except IntegrityError:
+                s.rollback()
+                if s.get(WorkerCode, worker_id):
+                    break
+
+
 def worker_records(s, company_id, today, worker_id=None, company_name=None):
     """This company's workers, newest first: [{id, client_company_id, company, values, status}].
     company_name: function id -> the name to show (the portal's list); a Remark past its end date reads Left."""
@@ -180,11 +220,13 @@ def worker_records(s, company_id, today, worker_id=None, company_name=None):
     for fv in fq:
         values.setdefault(fv.worker_id, {})[fv.field] = fv.value or ""
         status.setdefault(fv.worker_id, {})[fv.field] = fv.status
+    codes = {c.worker_id: f"{c.prefix}-{c.seq:02d}" for c in s.query(WorkerCode).filter_by(company_id=company_id)}
     out = []
     for w in wq.order_by(Worker.id.desc()):
         v = values.get(w.id, {})
         v["company"] = company_name(w.client_company_id) if company_name else ""
         v["remark"] = effective_remark(v.get("remark"), v.get("end_date"), today)
         out.append({"id": w.id, "client_company_id": w.client_company_id, "company": v["company"],
-                    "values": v, "status": status.get(w.id, {})})
+                    "values": v, "status": status.get(w.id, {}),
+                    "code": codes.get(w.id) or f"#{w.id}"})
     return out

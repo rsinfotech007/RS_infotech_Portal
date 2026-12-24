@@ -2,8 +2,8 @@
 {% block title %}Check and save{% endblock %}
 {% block body %}
 <h1>Check and save</h1>
-{% if saved %}<p class="notice ok" role="status">Saved as worker #{{ saved }}. The uploaded images were deleted.
-  <a href="{{ url_for('worker', worker_id=saved) }}">View this worker</a></p>{% endif %}
+{% if saved %}<p class="notice ok" role="status">Saved as worker {{ saved.code }}. The uploaded images were deleted.
+  <a href="{{ url_for('worker', worker_id=saved.id) }}">View this worker</a></p>{% endif %}
 <div class="card">
   <p>Nothing to check yet. Upload a worker's documents, or type a record by hand.</p>
   <p><a class="btn primary" href="{{ url_for('upload') }}">Upload documents</a></p>

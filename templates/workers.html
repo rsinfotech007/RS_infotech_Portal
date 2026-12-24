@@ -24,12 +24,12 @@
 <p>{{ found }} of {{ total }} workers</p>
 <div class="tablewrap">
 <table class="cards">
-  <thead><tr><th>No.</th><th>Name</th><th>Company</th><th>Remark</th><th>Designation</th><th>Mobile</th><th>Aadhaar</th><th>Start</th><th>End</th><th>Record</th></tr></thead>
+  <thead><tr><th>Code</th><th>Name</th><th>Company</th><th>Remark</th><th>Designation</th><th>Mobile</th><th>Aadhaar</th><th>Start</th><th>End</th><th>Record</th></tr></thead>
   <tbody>
   {% for r in records %}
   <tr>
-    <td data-label="No.">{{ r.id }}</td>
-    <td data-label="Name"><a href="{{ url_for('worker', worker_id=r.id, reveal=f.reveal or None) }}">{{ r["values"].get("name") or "Worker #%d" % r.id }}</a></td>
+    <td data-label="Code">{{ r.code }}</td>
+    <td data-label="Name"><a href="{{ url_for('worker', worker_id=r.id, reveal=f.reveal or None) }}">{{ r["values"].get("name") or "Worker " ~ r.code }}</a></td>
     <td data-label="Company">{{ r.company or "-" }}</td>
     <td data-label="Remark">{{ r["values"]["remark"] }}</td>
     <td data-label="Designation">{{ r["values"].get("designation") or "-" }}</td>

@@ -109,7 +109,7 @@ def roster(s, company_id, client_company_id=None, today=None, company_name=None)
         v = w["values"]
         if v["remark"] != "Working" or (client_company_id and w["client_company_id"] != client_company_id):
             continue
-        out.append({"id": w["id"], "name": v.get("name") or f"Worker #{w['id']}", "company": w["company"],
+        out.append({"id": w["id"], "code": w["code"], "name": v.get("name") or f"Worker {w['code']}", "company": w["company"],
                     "salary": v.get("current_salary", "")})
     return out
 
