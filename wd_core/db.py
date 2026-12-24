@@ -2,6 +2,7 @@
 company, our paying client). client_company_id is the id of one of that client's companies, kept by the portal
 (plain number: no table of ours holds them).
 Types are MariaDB-safe: every String has a length. Corrections never store personal values."""
+import sys
 import threading
 import weakref
 from datetime import datetime
@@ -134,6 +135,26 @@ def _add_new_columns(engine):
                     raise   # not just another process adding it at the same moment
 
 
+def _drop_old_company_key(engine):
+    """Tables made before companies moved to the portal still require client_company_id to exist in our old
+    companies table, so saving a worker fails. Remove that one foreign key; no table or row is touched."""
+    if engine.dialect.name not in ("mysql", "mariadb"):   # SQLite (development only) does not enforce it
+        return
+    table = Worker.__tablename__
+
+    def old_keys():
+        return [k for k in inspect(engine).get_foreign_keys(table) if k["constrained_columns"] == ["client_company_id"]]
+
+    for key in old_keys():
+        name = engine.dialect.identifier_preparer.quote(key["name"])
+        try:
+            with engine.begin() as c:
+                c.execute(text(f"ALTER TABLE {table} DROP FOREIGN KEY {name}"))
+        except Exception as e:   # log and carry on: every other page still works
+            if old_keys():       # and not just another process removing it at the same moment
+                print(f"worker-digitizer: could not remove the old company foreign key: {e}", file=sys.stderr)
+
+
 def session(engine):
     """A new ORM session on the portal's engine; the tables are created on first use."""
     if engine not in _ready:
@@ -143,6 +164,7 @@ def session(engine):
             except Exception:
                 Base.metadata.create_all(engine)   # another process created a table at the same moment
             _add_new_columns(engine)
+            _drop_old_company_key(engine)
             _ready.add(engine)
     return Session(engine)
 

@@ -576,3 +576,22 @@ def test_settings_keeps_only_the_word_lists(make_client):
 def test_the_development_server_offers_three_sample_companies_one_inactive():
     import dev_server
     assert len(dev_server.sub_companies(include_inactive=True)) == 3 and len(dev_server.sub_companies()) == 2
+
+
+def test_the_foreign_key_left_by_the_old_companies_feature_is_removed(engine):
+    """Needs a real server (TEST_DB_URL): SQLite neither enforces the key nor can drop it."""
+    if engine.dialect.name == "sqlite":
+        pytest.skip("MariaDB only")
+    from sqlalchemy import create_engine, inspect, text as sql
+    old = "worker_digitizer_client_companies"
+    with engine.begin() as c:   # as the older version left it: workers must point at its own companies table
+        c.execute(sql(f"DROP TABLE IF EXISTS {old}"))
+        c.execute(sql(f"CREATE TABLE {old} (id INTEGER PRIMARY KEY)"))
+        c.execute(sql(f"ALTER TABLE worker_digitizer_workers ADD FOREIGN KEY (client_company_id) REFERENCES {old} (id)"))
+    fresh = create_engine(engine.url)   # a new process, so the start-up step runs again
+    add_worker(fresh, "After Update", client_company_id=999)    # a portal id the old table never had
+    assert [k["referred_table"] for k in inspect(fresh).get_foreign_keys("worker_digitizer_workers")] == []
+    assert old in inspect(fresh).get_table_names()              # the old table itself is left alone
+    with fresh.begin() as c:
+        c.execute(sql(f"DROP TABLE {old}"))
+    fresh.dispose()
