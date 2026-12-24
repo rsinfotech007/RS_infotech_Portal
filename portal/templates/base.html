@@ -8,8 +8,8 @@
 {% if me %}<header class="top"><div class="top-in"><a href="{{ url_for('admin.dashboard') if kind == 'admin' else url_for('auth.index') }}"><img class="logo" src="{{ url_for('static', filename='logo.png') }}" alt="R&amp;S Info Tech" height="46"></a>
 <nav aria-label="Main">
 {% if kind == 'admin' %}{{ nav(url_for('admin.dashboard'), 'Home', ('admin.dashboard',)) }}{{ nav(url_for('admin.companies'), 'Companies', ('admin.compan',)) }}{{ nav(url_for('admin.users'), 'Users', ('admin.user',)) }}{{ nav(url_for('admin.requests_list'), 'Requests', ('admin.request',)) }}{{ nav(url_for('admin.apps'), 'Apps', ('admin.app',)) }}{{ nav(url_for('admin.activity'), 'Activity', ('admin.activity',)) }}{{ nav(url_for('admin.settings'), 'Settings', ('admin.settings', 'admin.webhook')) }}{{ nav(url_for('admin.diagnostics_page'), 'Diagnostics', ('admin.diagnostics',)) }}
-{% else %}{{ nav(url_for('auth.apps'), 'My apps', ('auth.apps',)) }}{{ nav(url_for('auth.change_password'), 'Change password', ('auth.change_password',)) }}{% endif %}
-<form method="post" action="{{ url_for('auth.logout') if kind == 'user' else '/admin/logout' }}">{% include "_csrf.html" %}<button class="btn alt">Log out</button></form>
+{% elif not solo %}{{ nav(url_for('auth.apps'), 'My apps', ('auth.apps',)) }}{{ nav(url_for('auth.change_password'), 'Change password', ('auth.change_password',)) }}{% endif %}
+<form method="post" action="{{ '/admin/logout' if kind == 'admin' else '/logout' }}">{% include "_csrf.html" %}<button class="btn alt">Log out</button></form>
 </nav></div></header>{% endif %}
 <main class="{% block main_class %}{% endblock %}">
 {% if narrow %}<div class="brand"><img src="{{ url_for('static', filename='logo.png') }}" alt="R&amp;S Info Tech" height="64"></div>{% endif %}

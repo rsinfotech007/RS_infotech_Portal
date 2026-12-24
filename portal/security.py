@@ -128,11 +128,17 @@ def clear_cookie(kind):
                        secure=_cfg["secure"], samesite=SAMESITE[kind])
 
 
-def load_user(cookie_header, kind):
+def new_visit(environ):
+    """True when a page is opened from outside the portal: typed address, bookmark, link elsewhere, reopened tab.
+    A closed tab cannot delete a cookie, so this is what makes the next visit ask for the password again."""
+    return environ.get("HTTP_SEC_FETCH_MODE") == "navigate" and environ.get("HTTP_SEC_FETCH_SITE", "same-origin") != "same-origin"
+
+
+def load_user(environ, kind):
     """Return (user, session) for a fully logged-in user, or (None, None)."""
     from .db import Session
     from .models import User
-    d = read_session(cookie_header, kind)
+    d = None if new_visit(environ) else read_session(environ.get("HTTP_COOKIE"), kind)
     if not d or d.get("p"):
         return None, None
     u = Session.get(User, d["uid"])

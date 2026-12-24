@@ -23,7 +23,7 @@ def test_login_success_and_generic_errors(env):
     msg = lambda r: re.search(r'role="alert">(.*?)</div>', r.get_data(as_text=True)).group(1)
     assert msg(bad_user) == msg(bad_pw)  # no user enumeration
     r = login(c, "Ann")  # usernames are case-insensitive
-    assert r.status_code == 302 and r.headers["Location"].endswith("/apps")
+    assert r.status_code == 302 and r.headers["Location"] == "/hello/"  # one app: straight in
     assert Session.scalar(select(User).where(User.username == "ann")).last_login_at is not None
 
 
@@ -69,13 +69,47 @@ def test_user_cannot_open_app_without_access(env):
     assert d.get("/nothing/").status_code == 404
 
 
-def test_apps_picker_skips_with_one_app(env):
+def test_one_app_person_goes_straight_in_and_back_to_apps_offers_only_log_out(env):
     make_user("ann", company=make_company("A"))
     c = env.client()
-    r = login(c, "ann")
-    r = c.get(r.headers["Location"])
-    assert r.status_code == 302 and r.headers["Location"] == "/hello/"
+    assert login(c, "ann").headers["Location"] == "/hello/"
+    page = c.get("/apps").get_data(as_text=True)  # "Back to my apps" from inside the app
+    assert page.count('class="tile"') == 1 and "Your application</h1>" in page and "Log out" in page
+    assert "Change password</a>" not in page and "My apps</a>" not in page
 
+
+def test_log_out_ends_the_session_for_good(env):
+    make_user("ann", company=make_company("A"))
+    c = env.client(); login(c, "ann")
+    stolen = c.get_cookie("rs_session").value
+    post(c, "/logout")
+    assert c.get_cookie("rs_session") is None and c.get("/hello/").status_code == 302
+    again = env.client(); again.set_cookie("rs_session", stolen)
+    assert again.get("/hello/").status_code == 302  # even a copy of the old cookie no longer works
+
+
+TYPED = {"Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "none"}  # address bar, bookmark, reopened browser
+CLICKED = {"Sec-Fetch-Mode": "navigate", "Sec-Fetch-Site": "same-origin"}
+
+
+@pytest.mark.parametrize("path", ["/hello/", "/apps", "/login"])
+@pytest.mark.parametrize("site", ["none", "cross-site", "same-site"])
+def test_coming_back_from_outside_asks_for_the_password_again(env, path, site):
+    make_user("ann", company=make_company("A"))
+    c = env.client(); login(c, "ann")
+    assert c.get("/hello/", headers=CLICKED).status_code == 200
+    r = c.get(path, headers={**TYPED, "Sec-Fetch-Site": site})
+    assert r.status_code == (200 if path == "/login" else 302)
+    assert c.get_cookie("rs_session") is None  # the old session is deleted, not just ignored
+    assert c.get("/hello/", headers=CLICKED).status_code == 302
+
+
+def test_admin_typing_the_address_must_log_in_again(env):
+    make_user("boss", "admin")
+    c = env.client(); login(c, "boss", admin=True)
+    assert c.get("/admin/", headers=CLICKED).status_code == 200
+    assert c.get("/admin/", headers=TYPED).headers["Location"].endswith("/admin/login")
+    assert c.get("/admin/", headers=CLICKED).status_code == 302
 
 def test_header_spoofing_ignored(env):
     make_user("ann", company=make_company("A"))
@@ -582,7 +616,7 @@ def test_user_only_opens_the_apps_they_were_given(env):
     assert cy.get("/hello/").status_code == 403
     picker = b.get("/apps")
     assert picker.status_code == 200 and "Hello" in picker.get_data(as_text=True) and "Notes" in picker.get_data(as_text=True)
-    assert a.get("/apps").headers["Location"] == "/hello/"  # one app: the picker is skipped
+    assert a.get("/apps").get_data(as_text=True).count('class="tile"') == 1  # one app: one tile
 
 
 def test_company_must_also_have_the_app(env):
@@ -812,3 +846,14 @@ def test_xlsx_writer_basics():
     z = zipfile.ZipFile(io.BytesIO(data))
     assert z.testzip() is None and "xl/styles.xml" in z.namelist() and "A B   x\"" in z.read("xl/workbook.xml").decode()
     assert export._col(0) == "A" and export._col(25) == "Z" and export._col(26) == "AA" and export._col(701) == "ZZ" and export._col(702) == "AAA"
+
+
+@pytest.mark.parametrize("admin,name,home,action", [(False, "ann", "/apps", "/logout"), (True, "boss", "/admin/", "/admin/logout")])
+def test_the_log_out_button_on_the_page_really_logs_out(env, admin, name, home, action):
+    make_user("ann", company=make_company("A")); make_user("boss", "admin")
+    c = env.client(); login(c, name, admin=admin)
+    page = c.get(home).get_data(as_text=True)
+    found = re.search(r'<form method="post" action="([^"]*logout)"', page).group(1)
+    assert found == action  # the button must post to ITS OWN log out, not the other one
+    post(c, found)
+    assert c.get(home).status_code == 302

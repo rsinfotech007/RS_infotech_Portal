@@ -53,7 +53,8 @@ def create_app(config=None):
             g.kind = "user"
             return
         g.kind = "admin" if request.path.startswith("/admin") else "user"
-        g.user, g.sess = security.load_user(request.headers.get("Cookie"), g.kind)
+        g.sess_clear = security.new_visit(request.environ)  # arriving from outside ends the old session
+        g.user, g.sess = security.load_user(request.environ, g.kind)
         g.new_nonce = None
         if security.csrf_nonce(request) is None:
             import secrets
@@ -65,8 +66,10 @@ def create_app(config=None):
     @app.context_processor
     def ctx():
         nonce = security.csrf_nonce(request) or getattr(g, "new_nonce", None) or ""
+        user = getattr(g, "user", None)
+        solo = bool(user and user.role == "user" and len(auth.my_apps(user)) == 1)  # one app: the only option is Log out
         return {"csrf_token": lambda: security.csrf_token_for(nonce), "me": getattr(g, "user", None),
-                "kind": getattr(g, "kind", "user"), "min_len": security.MIN_LEN}
+                "kind": getattr(g, "kind", "user"), "min_len": security.MIN_LEN, "solo": solo}
 
     @app.after_request
     def finish(resp):

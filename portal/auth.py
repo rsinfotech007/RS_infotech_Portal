@@ -23,8 +23,17 @@ def safe_next(n):
     return n if n and n.startswith("/") and not n.startswith("//") and "\\" not in n and not p.netloc else None
 
 
-def home(kind):
-    return url_for("admin.dashboard") if kind == "admin" else url_for("auth.apps")
+def my_apps(user):
+    """The person's own apps that are switched on and still held by their company."""
+    company_ids = {a.id for a in user.company.apps} if user.company else set()
+    return [a for a in user.apps if a.enabled and a.id in company_ids]
+
+
+def home(kind, user=None):
+    if kind == "admin":
+        return url_for("admin.dashboard")
+    items = my_apps(user or g.user)
+    return f"/{items[0].slug}/" if len(items) == 1 else url_for("auth.apps")  # one app: go straight in after login
 
 
 def _finish_login(user, kind):
@@ -35,7 +44,7 @@ def _finish_login(user, kind):
     g.sess_out = security.new_session(user)
     if user.must_change_password:
         return redirect(url_for("auth.change_password_admin" if kind == "admin" else "auth.change_password"))
-    return redirect((safe_next(request.args.get("next")) if kind == "user" else None) or home(kind))
+    return redirect((safe_next(request.args.get("next")) if kind == "user" else None) or home(kind, user))
 
 
 def login_view(kind):
@@ -109,6 +118,8 @@ def admin_2fa():
 @bp.post("/admin/logout")
 def logout():
     if g.user:
+        g.user.session_version += 1  # the session is dead on the server too, not only removed from this browser
+        Session.commit()
         services.audit("logout", "")
     g.sess_clear = True
     return redirect(url_for("auth.admin_login" if g.kind == "admin" else "auth.login"))
@@ -125,11 +136,7 @@ def apps():
         return redirect(url_for("auth.login"))
     if g.user.must_change_password:
         return redirect(url_for("auth.change_password"))
-    company_ids = {a.id for a in g.user.company.apps} if g.user.company else set()
-    items = [a for a in g.user.apps if a.enabled and a.id in company_ids]  # the person's own apps, still held by the company
-    if len(items) == 1:
-        return redirect("/" + items[0].slug + "/")
-    return render_template("apps.html", items=items)
+    return render_template("apps.html", items=my_apps(g.user))
 
 
 # ---- change password -------------------------------------------------------

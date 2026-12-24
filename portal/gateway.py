@@ -49,10 +49,12 @@ class Gateway:
             Session.remove()
 
     @staticmethod
-    def _sr(start_response, cookie=None):
+    def _sr(start_response, cookie=None, no_store=False):
         def sr(status, headers, exc_info=None):
             have = {k.lower() for k, _ in headers}
             headers = list(headers) + [(k, v) for k, v in SEC_HEADERS.items() if k.lower() not in have]
+            if no_store and "cache-control" not in have and any(k.lower() == "content-type" and v.startswith("text/html") for k, v in headers):
+                headers.append(("Cache-Control", "no-store"))  # no app page to step back to after Log out
             if cookie:
                 headers.append(("Set-Cookie", cookie))
             return start_response(status, headers, exc_info)
@@ -61,8 +63,10 @@ class Gateway:
     def _mounted(self, environ, start_response, slug):
         base = environ.get("SCRIPT_NAME", "")
         sr = self._sr(start_response)
-        user, sess = security.load_user(environ.get("HTTP_COOKIE"), "user")
+        user, sess = security.load_user(environ, "user")
         if not user:
+            if security.new_visit(environ):
+                sr = self._sr(start_response, security.clear_cookie("user"))
             nxt = quote(base + environ["PATH_INFO"] + ("?" + environ["QUERY_STRING"] if environ.get("QUERY_STRING") else ""), safe="/")
             return self._go(sr, base + "/login?next=" + nxt)
         if user.must_change_password:
@@ -92,7 +96,7 @@ class Gateway:
         env["portal.db_prefix"] = prefix + "_"
         env["HTTP_COOKIE"] = "; ".join(p for p in env.get("HTTP_COOKIE", "").split("; ") if not p.startswith(("rs_session=", "rs_admin=", "rs_csrf=", "rs_flash=")))
         try:
-            return fn(env, self._sr(start_response, security.session_cookie("user", sess)))  # sliding idle timeout
+            return fn(env, self._sr(start_response, security.session_cookie("user", sess), no_store=True))  # sliding idle timeout
         except Exception:
             log.exception("app %s crashed", slug)
             return self._reply(sr, _page(environ, "503 Service Unavailable", "Down for maintenance", "This application hit a problem. Please try again in a few minutes."))
