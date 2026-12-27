@@ -968,6 +968,31 @@ def advances(month=None, client=None, worker_id=None):
             if a.worker_id in people and (not client or people[a.worker_id]["client_company_id"] == client)]
 
 
+# the advance list on the page and in its Excel file: the same columns, from the same function
+ADVANCE_HEADINGS = ["S.NO", "Date", "Code", "NAME", "FATHER NAME", "Company", "DEPARTMENT", "Account No",
+                    "IFSC Code", "Mode", "Amount", "SIGN"]
+
+
+def advance_cells(number_, worker, items):
+    """One line for one worker's advances: items are added up, their dates and modes listed."""
+    items = sorted(items, key=lambda a: (a.paid_on, a.id))
+    v = worker["values"]
+    return [number_, ", ".join(a.paid_on.strftime("%d/%m/%Y") for a in items), worker["code"], v.get("name", ""),
+            v.get("father_husband_name", ""), worker["company"], v.get("department", ""), v.get("account_no", ""),
+            v.get("ifsc", ""), ", ".join(dict.fromkeys(a.mode for a in items)),
+            sum((a.amount for a in items), Decimal(0)), ""]
+
+
+def advance_rows(listed):
+    """One row per worker, in the order of their latest advance."""
+    people, items = {}, {}
+    for a, w in listed:
+        people[w["id"]] = w
+        items.setdefault(w["id"], []).append(a)
+    return [{"worker": people[i], "entries": len(items[i]), "cells": advance_cells(n, people[i], items[i])}
+            for n, i in enumerate(items, 1)]
+
+
 def list_filters():
     """The advance list's month ("all" or one of the last twelve) and company."""
     wanted = request.args.get("month", "")
@@ -1000,14 +1025,28 @@ def advance_page(client=None, worker_id=None, error=None, typed=None, status=200
     return render_template(
         "advance.html", tab="salary", companies=active_companies(), client=client, people=people, w=record,
         values=values, reveal=request.args.get("reveal"), has_photo=bool(record and photo_of(record["id"])),
-        listed=listed, total=sum((a.amount for a, _ in listed), Decimal(0)), this_month=this_month, month=month,
+        rows=advance_rows(listed), headings=ADVANCE_HEADINGS, payments=len(listed),
+        total=sum((a.amount for a, _ in listed), Decimal(0)), this_month=this_month, month=month,
         months=month_choices(), modes=PAY_MODES, today_iso=today().isoformat(), error=error, typed=typed or {},
-        saved=request.args.get("saved"), removed=request.args.get("removed")), status
+        saved=request.args.get("saved")), status
 
 
 @app.get("/salary")
 def salary():
     return advance_page(request.args.get("client", type=int), request.args.get("worker", type=int))
+
+
+@app.get("/salary/advance/<int:worker_id>/entries")
+def advance_entries(worker_id):
+    """Each advance on its own line: what the count in the list opens."""
+    worker = own_worker(worker_id)
+    month = list_filters()[0]
+    listed = advances(None if month == "all" else month, worker_id=worker_id)
+    rows = [{"advance": a, "cells": advance_cells(n, worker, [a])}
+            for n, (a, _) in enumerate(reversed(listed), 1)]
+    return render_template("entries.html", tab="salary", w=worker, rows=rows, headings=ADVANCE_HEADINGS, month=month,
+                           month_name="all months" if month == "all" else month_label(month),
+                           total=sum((a.amount for a, _ in listed), Decimal(0)), removed=request.args.get("removed"))
 
 
 @app.post("/salary/advance")
@@ -1042,7 +1081,7 @@ def advance_delete(advance_id):
     worker_id, month = found.worker_id, found.paid_on.strftime("%Y-%m")
     g.db.delete(found)
     g.db.commit()
-    return redirect(url_for("salary", worker=worker_id, removed=1, month=month), 303)
+    return redirect(url_for("advance_entries", worker_id=worker_id, removed=1, month=month), 303)
 
 
 @app.get("/salary/advances.xlsx")
@@ -1050,13 +1089,13 @@ def advances_xlsx():
     month, client = list_filters()
     worker_id = request.args.get("worker", type=int)
     listed = advances(None if month == "all" else month, client, worker_id)
-    rows = [[n, a.paid_on.strftime("%d/%m/%Y"), w["code"], w["values"].get("name", ""),
-             w["values"].get("father_husband_name", ""), w["company"], w["values"].get("department", ""),
-             w["values"].get("account_no", ""), w["values"].get("ifsc", ""), a.mode, float(a.amount), ""]
-            for n, (a, w) in enumerate(listed, 1)]
-    return excel(f"advances-{month}.xlsx", [("Advances", [
-        "S.NO", "Date", "Code", "NAME", "FATHER NAME", "Company", "DEPARTMENT", "Account No", "IFSC Code",
-        "Mode", "ADVANCE AMT.", "SIGN"], rows)])
+    if request.args.get("entries") and worker_id:   # the separate payments of one worker
+        cells = [advance_cells(n, w, [a]) for n, (a, w) in enumerate(reversed(listed), 1)]
+    else:
+        cells = [r["cells"] for r in advance_rows(listed)]
+    at = ADVANCE_HEADINGS.index("Amount")
+    rows = [row[:at] + [float(row[at])] + row[at + 1:] for row in cells]
+    return excel(f"advances-{month}.xlsx", [("Advances", ADVANCE_HEADINGS, rows)])
 
 
 # ---------- salary: sheets from the attendance Excel ----------

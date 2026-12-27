@@ -74,6 +74,28 @@ def test_advance_is_recorded_listed_downloaded_and_removed(engine, setup):
     assert query(engine, db.Advance) == []
 
 
+def test_two_advances_show_as_one_row_with_clickable_entries(setup):
+    c, company, worker = setup
+    give(c, worker, "2000", "2026-12-01")
+    give(c, worker, "1000", "2026-12-10", "PhonePe")
+
+    def sheet(url):
+        ws = load_workbook(io.BytesIO(c.get(url).data)).active
+        return [[x.value for x in r] for r in ws.iter_rows()]
+
+    head, *rows = sheet("/salary/advances.xlsx")
+    assert "Entries" not in head and len(rows) == 1
+    row = dict(zip(head, rows[0]))
+    assert (row["Amount"], row["Date"], row["Mode"]) == (3000, "01/12/2026, 10/12/2026", "Cash, PhonePe")
+    page = text(c.get("/salary"))
+    assert all(f"<th>{h}</th>" in page for h in head + ["Entries"]) and "₹3,000.00" in page
+    assert f'/salary/advance/{worker}/entries?month=2026-12' in page and "₹2,000.00" not in page
+    entries = text(c.get(f"/salary/advance/{worker}/entries?month=2026-12"))
+    assert "₹2,000.00" in entries and "₹1,000.00" in entries and "01/12/2026" in entries
+    assert "Record advance" not in entries and 'id="client"' not in entries      # only that list
+    assert [r[head.index("Amount")] for r in sheet(f"/salary/advances.xlsx?worker={worker}&entries=1")[1:]] == [2000, 1000]
+
+
 def test_advances_and_sheets_of_another_portal_company_are_out_of_reach(engine, make_client, setup):
     c, company, worker = setup
     give(c, worker, "700")

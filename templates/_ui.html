@@ -19,3 +19,24 @@
 {% if page < pages %}{% set _ = args.update({"page": page + 1}) %}<a class="btn" href="{{ url_for(request.endpoint, **args) }}">Next</a>{% endif %}
 </nav>{% endif %}
 {%- endmacro %}
+
+{# The advance list: the Excel file's columns, plus one last column filled by the caller. #}
+{% macro advance_table(headings, rows, last, month) -%}
+<div class="tablewrap">
+<table class="cards dense">
+  <thead><tr>{% for h in headings %}<th>{{ h }}</th>{% endfor %}<th>{{ last }}</th></tr></thead>
+  <tbody>
+  {% for row in rows %}
+  <tr>
+    {% for value in row.cells %}{% set h = headings[loop.index0] %}<td data-label="{{ h }}">
+      {%- if h == "NAME" %}<a href="{{ url_for('salary', worker=row.worker.id, month=month) }}">{{ value or "Worker" }}</a>
+      {%- elif h == "Amount" %}₹{{ "{:,.2f}".format(value) }}
+      {%- else %}{{ value or "-" }}{% endif %}</td>{% endfor %}
+    <td data-label="{{ last }}">{{ caller(row) }}</td>
+  </tr>
+  {% else %}<tr><td colspan="{{ headings|length + 1 }}">No advances recorded.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{%- endmacro %}

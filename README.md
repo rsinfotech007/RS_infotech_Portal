@@ -11,7 +11,8 @@ API, no cloud OCR, no outside network call.
 - **Review**: values to check come first, with the handwritten line or the source document beside them. Required:
   the company, the fields printed on the form, and the worker's permission.
 - **Worker codes**: each saved worker gets a permanent code from the company's first four letters and a\n  running number, for example ABCD-03. Companies with the same four letters share one numbering.\n- **Editing a saved worker**: the View / Edit switch on the worker's page makes every field and the photo\n  editable, with one Save. Correcting the company to one with other letters gives the worker a new code.\n- **Salary, advance payments**: pick a company and worker to see their details and photo, then record the amount,
-  mode and date. An advance can be removed if it was typed wrongly.
+  mode and date. The list and its Excel file show one row per worker with the total; the Entries number opens each
+  payment on its own, where one typed wrongly can be removed.
 - **Salary sheets**: upload an Excel file, with nothing to choose, or import from the app's own records. The upload takes the attendance
   sheet or a salary sheet with an ACTUAL tab (headings NAME OF EMPLOYEES, BASIC SALARY, DAY, OT;
   FATHER NAME, DEPARTMENT, DESIGNATION, LOCATION, HRA and CONV if present) and download a salary sheet and a

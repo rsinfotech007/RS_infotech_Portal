@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_ui.html" import advance_table %}
 {% block title %}Advance payments{% endblock %}
 {% block body %}
 <h1>Salary</h1>
@@ -7,7 +8,6 @@
   <a href="{{ url_for('salary_sheets') }}">Salary sheets</a>
 </nav>
 {% if saved %}<p class="notice ok" role="status">Advance recorded.</p>{% endif %}
-{% if removed %}<p class="notice ok" role="status">Advance removed.</p>{% endif %}
 <form class="card" method="get" action="{{ url_for('salary') }}">
   <div class="grid">
     <div><label for="client">Company</label><select id="client" name="client" data-autosubmit><option value="">Choose a company</option>
@@ -65,26 +65,9 @@
       {% for value, text in months %}<option value="{{ value }}"{% if value == month %} selected{% endif %}>{{ text }}</option>{% endfor %}
     </select>
   </form>
-  <p>{{ listed|length }} {{ 'payment' if listed|length == 1 else 'payments' }}, ₹{{ "{:,.2f}".format(total) }} in all.</p>
+  <p>{{ rows|length }} {{ 'worker' if rows|length == 1 else 'workers' }}, {{ payments }} {{ 'payment' if payments == 1 else 'payments' }}, ₹{{ "{:,.2f}".format(total) }} in all.</p>
   <p><a class="btn" href="{{ url_for('advances_xlsx', month=month, client=client, worker=w.id if w else None) }}">Download Excel</a></p>
 </div>
-<div class="tablewrap">
-<table class="cards">
-  <thead><tr><th>Date</th><th>Worker</th><th>Company</th><th>Mode</th><th>Amount</th><th>Remove</th></tr></thead>
-  <tbody>
-  {% for a, p in listed %}
-  <tr>
-    <td data-label="Date">{{ a.paid_on.strftime("%d/%m/%Y") }}</td>
-    <td data-label="Worker"><a href="{{ url_for('salary', worker=p.id, month=month) }}">{{ p["values"].get("name") or "Worker " ~ p.code }}</a><br><span class="hint">{{ p.code }}</span></td>
-    <td data-label="Company">{{ p.company or "-" }}</td>
-    <td data-label="Mode">{{ a.mode }}</td>
-    <td data-label="Amount">₹{{ "{:,.2f}".format(a.amount) }}</td>
-    <td data-label="Remove"><form method="post" action="{{ url_for('advance_delete', advance_id=a.id) }}">
-      <button class="link" data-confirm="Remove the advance of ₹{{ '{:,.2f}'.format(a.amount) }} for {{ p['values'].get('name') }}?">Remove</button></form></td>
-  </tr>
-  {% else %}<tr><td colspan="6">No advances recorded.</td></tr>
-  {% endfor %}
-  </tbody>
-</table>
-</div></section>
+{% call(row) advance_table(headings, rows, "Entries", month) %}<a class="btn" href="{{ url_for('advance_entries', worker_id=row.worker.id, month=month) }}" aria-label="{{ row.entries }} entries for {{ row.worker['values'].get('name') }}">{{ row.entries }}</a>{% endcall %}
+</section>
 {% endblock %}

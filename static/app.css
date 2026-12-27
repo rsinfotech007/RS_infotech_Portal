@@ -73,6 +73,9 @@ input.doubt { border: 3px dashed var(--accent) !important; }
 td form { margin: .15rem 0; }
 td input[list] { min-width: 8rem; }
 .who > .kv { flex: 1 1 20rem; }
+table.dense th, table.dense td { padding: .45rem .35rem; font-size: .85rem; }
+table.dense th { white-space: normal; vertical-align: bottom; }
+table.dense .btn { min-width: 44px; padding: 0 .5rem; }
 .datefield { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .datefield input { flex: 1 1 11rem; min-width: 0; }
 

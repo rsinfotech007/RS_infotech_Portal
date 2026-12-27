@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+{% from "_ui.html" import advance_table %}
+{% block title %}Advance entries{% endblock %}
+{% block body %}
+<p><a href="{{ url_for('salary', month=month, client=w.client_company_id) }}">Back to advance payments</a></p>
+<h1>{{ w["values"].get("name") or "Worker " ~ w.code }}: advances, {{ month_name }}</h1>
+{% if removed %}<p class="notice ok" role="status">Advance removed.</p>{% endif %}
+<p>{{ rows|length }} {{ 'entry' if rows|length == 1 else 'entries' }}, ₹{{ "{:,.2f}".format(total) }} in all.</p>
+<p><a class="btn" href="{{ url_for('advances_xlsx', month=month, worker=w.id, entries=1) }}">Download Excel</a></p>
+{% for row in rows %}{% set _ = row.update({"worker": w}) %}{% endfor %}
+{% call(row) advance_table(headings, rows, "Remove", month) %}<form method="post" action="{{ url_for('advance_delete', advance_id=row.advance.id) }}">
+  <button class="link" data-confirm="Remove the advance of ₹{{ '{:,.2f}'.format(row.advance.amount) }} on {{ row.advance.paid_on.strftime('%d/%m/%Y') }}?">Remove</button></form>{% endcall %}
+{% endblock %}
