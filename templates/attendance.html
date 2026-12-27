@@ -12,6 +12,7 @@
 {% if not rows %}
 <div class="card"><p>No working workers to show. Add a worker on the Upload tab, or check the company filter.</p></div>
 {% else %}
+<p><a class="btn" href="{{ url_for('attendance_xlsx', client=client) }}">Download Excel</a></p>
 <div class="tablewrap">
 <table class="cards">
   <thead><tr><th>No.</th><th>Worker</th><th>Date</th><th>Day</th><th>State</th><th>In / Out</th><th>Hours</th><th>Shift</th></tr></thead>

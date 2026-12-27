@@ -4,21 +4,22 @@ The portal does login, sessions and access. This app reads the user from environ
 environ["portal.engine"], sets no cookie, and filters every query by that user's company_id (the PORTAL company).
 cv2, RapidOCR and the PDF library are imported only inside the requests that need them."""
 import calendar
-import csv
 import io
+import json
 import math
 import re
 import sys
 import tempfile
 import threading
 from datetime import date
+from decimal import Decimal
 from pathlib import Path
 
 from flask import Flask, Request, Response, abort, g, redirect, render_template, request, send_file, url_for
 from sqlalchemy import case, func
 
 from wd_core import attendance as A
-from wd_core import db, drafts, postprocess
+from wd_core import db, drafts, postprocess, salary as S
 from wd_core import validators as V
 from wd_core.config import (EXTRA_WORDS, FIELD_BY_KEY, FIELDS, MANUAL_ONLY, MARITAL_OPTIONS, REMARKS, SLOTS,
                             load_dictionaries)
@@ -33,7 +34,9 @@ SLOT_LABELS = {"form": "BIO-DATA form (handwritten)", "aadhaar": "Aadhaar (front
                "bank": "Cheque or passbook", "photo": "Worker photo"}
 SOURCE_SLOT = {"aadhaar": "aadhaar", "aadhaar_back": "aadhaar", "pan": "pan", "cheque": "bank", "form": "form"}
 TABS = [("upload", "Upload"), ("review", "Review"), ("workers", "Workers"), ("attendance", "Attendance"),
-        ("accuracy", "Accuracy"), ("settings", "Settings")]
+        ("salary", "Salary"), ("accuracy", "Accuracy"), ("settings", "Settings")]
+PAY_MODES = ["Cash", "Bank transfer", "PhonePe", "Google Pay", "Other UPI", "Cheque"]
+MAX_SHEET = 2 * 1024 * 1024
 BUSY = "Another document is being read right now. Please try again in a minute. Nothing was lost."
 
 ocr_lock = threading.Lock()   # one OCR job at a time: the host shares 3 CPUs and 3 GB between all sites
@@ -502,24 +505,26 @@ def workers():
                            page=page, pages=pages, companies=active_companies(), remarks=REMARKS)
 
 
-def csv_cell(value):
-    value = value or ""
-    return "'" + value if value[:1] in ("=", "+", "-", "@", "\t", "\r") else value   # no spreadsheet formulas
+def excel(filename, tables):
+    """A download of one or more lists. tables: [(sheet name, headings, rows)]."""
+    return xlsx_file(filename, S.table_xlsx(tables))
 
 
-@app.get("/workers.csv")
-def workers_csv():
+def xlsx_file(filename, data):
+    safe = re.sub(r"[^A-Za-z0-9._-]", "_", filename)
+    return Response(data, mimetype=S.XLSX, headers={"Content-Disposition": f"attachment; filename={safe}"})
+
+
+@app.get("/workers.xlsx")
+def workers_xlsx():
     records, _total, f = filtered_workers()
-    out = io.StringIO()
-    writer = csv.writer(out)
-    writer.writerow(["Code"] + [LABELS[k] for k, *_ in FIELDS])
+    rows = []
     for r in records:
         row = dict(r["values"])
         if not f["reveal"]:
             row["aadhaar_no"] = V.mask_aadhaar(row.get("aadhaar_no", ""))
-        writer.writerow([csv_cell(r["code"])] + [csv_cell(row.get(k)) for k, *_ in FIELDS])
-    return Response("﻿" + out.getvalue(), mimetype="text/csv",   # the BOM makes Excel read Hindi correctly
-                    headers={"Content-Disposition": "attachment; filename=workers.csv"})
+        rows.append([r["code"]] + [row.get(k, "") for k, *_ in FIELDS])
+    return excel("workers.xlsx", [("Workers", ["Code"] + [LABELS[k] for k, *_ in FIELDS], rows)])
 
 
 def photo_of(worker_id):
@@ -656,16 +661,18 @@ def settings():
     return render_template("settings.html", tab="settings", words=load_dictionaries(), own=own)
 
 
+@app.get("/settings.xlsx")
+def settings_xlsx():
+    own = own_words()
+    return excel("word-lists.xlsx", [(name.capitalize(), ["Word", "Added by you"],
+                                      [[v, "Yes" if v in own.get(name, []) else ""] for v in values])
+                                     for name, values in load_dictionaries().items()])
+
+
 # ---------- attendance ----------
-@app.get("/attendance")
-def attendance():
-    day = today()
-    client = request.args.get("client", type=int)
-    give_codes()
-    shown, page, pages = paged(A.roster(g.db, g.cid, client, day, company_name=company_name))
-    rows = []
-    now = A.now_ist()
-    for w in shown:
+def today_rows(workers_, day):
+    rows, now = [], A.now_ist()
+    for w in workers_:
         r = A.get_day(g.db, g.cid, w["id"], day)
         times = (r.in_time, r.out_time, r.in2_time, r.out2_time) if r else (None,) * 4
         hours = A.day_hours(*times)
@@ -673,9 +680,30 @@ def attendance():
                          t_out2=times[3], shifts=2 if times[2] or (r and r.shifts == 2) else 1,
                          night=A.open_night_shift(g.db, g.cid, w["id"], now),
                          hours=None if hours is None else A.show_hours(hours)))
-    return render_template("attendance.html", tab="attendance", rows=rows, today=day, client=client, page=page,
-                           pages=pages, companies=active_companies(), day_types=A.DAY_TYPES,
+    return rows
+
+
+@app.get("/attendance")
+def attendance():
+    day = today()
+    client = request.args.get("client", type=int)
+    give_codes()
+    shown, page, pages = paged(A.roster(g.db, g.cid, client, day, company_name=company_name))
+    return render_template("attendance.html", tab="attendance", rows=today_rows(shown, day), today=day, client=client,
+                           page=page, pages=pages, companies=active_companies(), day_types=A.DAY_TYPES,
                            first=(page - 1) * PER_PAGE + 1)
+
+
+@app.get("/attendance.xlsx")
+def attendance_xlsx():
+    day = today()
+    give_codes()
+    found = A.roster(g.db, g.cid, request.args.get("client", type=int), day, company_name=company_name)
+    rows = [[n, w["code"], w["name"], w["company"], day.strftime("%d/%m/%Y"), day.strftime("%a"), w["type"],
+             hhmm(w["t_in"]), hhmm(w["t_out"]), hhmm(w["t_in2"]), hhmm(w["t_out2"]), w["hours"] or "", w["shifts"]]
+            for n, w in enumerate(today_rows(found, day), 1)]
+    return excel(f"attendance-{day.isoformat()}.xlsx", [("Today", [
+        "No.", "Code", "Worker", "Company", "Date", "Day", "State", "In", "Out", "In 2", "Out 2", "Hours", "Shift"], rows)])
 
 
 @app.post("/attendance/<int:worker_id>/<any(in, out, clear, state, shifts, lastout):action>")
@@ -717,31 +745,7 @@ def number(text, default, highest):
     return value if 0 <= value <= highest else default
 
 
-@app.route("/attendance/<int:worker_id>", methods=["GET", "POST"])
-def attendance_month(worker_id):
-    record = own_worker(worker_id)
-    day = today()
-    months = months_back(day)
-    wanted = request.values.get("month", "")
-    year, month = next((m for m in months if f"{m[0]}-{m[1]:02d}" == wanted), months[0])
-    days = A.month_days(g.db, g.cid, worker_id, year, month)
-    # a Sunday switched to Working is paid, but it is not one of the days the monthly salary is divided by
-    working = sum(1 for d in days if d["type"] == "Working" and d["day"].weekday() != 6)
-    saved_hours, saved_rate = A.get_pay_setting(g.db, g.cid, worker_id)
-    salary_text = request.form.get("salary", record["values"].get("current_salary", "")).strip()[:MAX_VALUE]
-    divide = number(request.form.get("days"), float(working), 366)
-    hours_per_day = number(request.form.get("hours"), saved_hours, 24)
-    rate = number(request.form.get("rate"), saved_rate, 10)
-    salary = A.parse_amount(salary_text)
-    message = error = None
-    if request.method == "POST" and request.form.get("action") == "save":
-        if salary_text and salary is None:
-            error = "Enter the salary as a number."
-        else:
-            A.save_field_values(g.db, g.cid, worker_id, {"current_salary": salary_text})
-            A.save_pay_setting(g.db, g.cid, worker_id, hours_per_day, rate)
-            message = "Saved. The salary is now this worker's current salary everywhere."
-    pay = A.pay_summary([(d["type"], d["hours"]) for d in days], salary, divide, hours_per_day, rate)
+def month_rows(days, hours_per_day, day):
     rows = []
     for d in days:
         h, over = d["hours"], ""
@@ -754,11 +758,61 @@ def attendance_month(worker_id):
         else:
             note = A.show_hours(h) if h is not None else ""
         rows.append(dict(d, note=note, over=over))
+    return rows
+
+
+def working_days(days):
+    # a Sunday switched to Working is paid, but it is not one of the days the monthly salary is divided by
+    return sum(1 for d in days if d["type"] == "Working" and d["day"].weekday() != 6)
+
+
+@app.route("/attendance/<int:worker_id>", methods=["GET", "POST"])
+def attendance_month(worker_id):
+    record = own_worker(worker_id)
+    day = today()
+    months = months_back(day)
+    year, month = chosen_month()
+    days = A.month_days(g.db, g.cid, worker_id, year, month)
+    saved_hours, saved_rate = A.get_pay_setting(g.db, g.cid, worker_id)
+    salary_text = request.form.get("salary", record["values"].get("current_salary", "")).strip()[:MAX_VALUE]
+    divide = number(request.form.get("days"), float(working_days(days)), 366)
+    hours_per_day = number(request.form.get("hours"), saved_hours, 24)
+    rate = number(request.form.get("rate"), saved_rate, 10)
+    salary = A.parse_amount(salary_text)
+    message = error = None
+    if request.method == "POST" and request.form.get("action") == "save":
+        if salary_text and salary is None:
+            error = "Enter the salary as a number."
+        else:
+            A.save_field_values(g.db, g.cid, worker_id, {"current_salary": salary_text})
+            A.save_pay_setting(g.db, g.cid, worker_id, hours_per_day, rate)
+            message = "Saved. The salary is now this worker's current salary everywhere."
+    pay = A.pay_summary([(d["type"], d["hours"]) for d in days], salary, divide, hours_per_day, rate)
     return render_template(
-        "month.html", tab="attendance", w=record, rows=rows, pay=pay, salary_text=salary_text, salary=salary,
-        divide=divide, hours_per_day=hours_per_day, rate=rate, month=f"{year}-{month:02d}", show=A.show_hours,
+        "month.html", tab="attendance", w=record, rows=month_rows(days, hours_per_day, day), pay=pay,
+        salary_text=salary_text, salary=salary, divide=divide, hours_per_day=hours_per_day, rate=rate,
+        month=f"{year}-{month:02d}", show=A.show_hours,
         months=[(f"{y}-{m:02d}", f"{calendar.month_name[m]} {y}") for y, m in months], message=message,
         error=error, saved=request.args.get("saved")), 422 if error else 200
+
+
+@app.get("/attendance/<int:worker_id>.xlsx")
+def attendance_month_xlsx(worker_id):
+    record = own_worker(worker_id)
+    year, month = chosen_month()
+    days = A.month_days(g.db, g.cid, worker_id, year, month)
+    hours_per_day, rate = A.get_pay_setting(g.db, g.cid, worker_id)
+    salary = A.parse_amount(record["values"].get("current_salary", ""))
+    pay = A.pay_summary([(d["type"], d["hours"]) for d in days], salary, working_days(days), hours_per_day, rate)
+    rows = [[d["day"].strftime("%d/%m/%Y"), d["day"].strftime("%a"), d["type"], hhmm(d["in"]), hhmm(d["out"]),
+             hhmm(d["in2"]), hhmm(d["out2"]), d["note"], d["over"]] for d in month_rows(days, hours_per_day, today())]
+    summary = [["Code", record["code"]], ["Name", record["values"].get("name", "")], ["Company", record["company"]],
+               ["Monthly salary", salary], ["Days to divide by", working_days(days)], ["Hours per day", hours_per_day],
+               ["Overtime rate", rate], ["Pay per hour", pay["hourly"]], ["Hours worked", pay["working_hours"]],
+               ["Overtime hours", pay["overtime_hours"]], ["Overtime pay", pay["overtime_pay"]]]
+    return excel(f"attendance-{record['code']}-{year}-{month:02d}.xlsx", [
+        ("Days", ["Date", "Day", "State", "In", "Out", "In 2", "Out 2", "Hours", "Overtime"], rows),
+        ("Salary and overtime", ["Item", "Value"], summary)])
 
 
 # ---------- register photo -> review table -> save ----------
@@ -877,9 +931,400 @@ def register_save(worker_id):
     return redirect(url_for("attendance_month", worker_id=worker_id, month=f"{year}-{month:02d}", saved=1), 303)
 
 
+# ---------- salary: advance payments ----------
+def month_label(key):
+    year, month = map(int, key.split("-"))
+    return f"{calendar.month_name[month]} {year}"
+
+
+def month_choices():
+    return [(f"{y}-{m:02d}", f"{calendar.month_name[m]} {y}") for y, m in months_back(today())]
+
+
+def month_range(key):
+    year, month = map(int, key.split("-"))
+    return date(year, month, 1), date(year, month, calendar.monthrange(year, month)[1])
+
+
+def company_workers(client):
+    """Saved workers of one company, by name."""
+    give_codes()
+    found = db.worker_records(g.db, g.cid, today(), company_name=company_name)
+    return sorted((r for r in found if client is None or r["client_company_id"] == client),
+                  key=lambda r: (r["values"].get("name", "").casefold(), r["id"]))
+
+
+def advances(month=None, client=None, worker_id=None):
+    """[(Advance, worker record)], newest first, this portal company only."""
+    q = g.db.query(db.Advance).filter_by(company_id=g.cid)
+    if worker_id:
+        q = q.filter_by(worker_id=worker_id)
+    if month:
+        first, last = month_range(month)
+        q = q.filter(db.Advance.paid_on >= first, db.Advance.paid_on <= last)
+    give_codes()
+    people = {r["id"]: r for r in db.worker_records(g.db, g.cid, today(), company_name=company_name)}
+    return [(a, people[a.worker_id]) for a in q.order_by(db.Advance.paid_on.desc(), db.Advance.id.desc())
+            if a.worker_id in people and (not client or people[a.worker_id]["client_company_id"] == client)]
+
+
+def list_filters():
+    """The advance list's month ("all" or one of the last twelve) and company."""
+    wanted = request.args.get("month", "")
+    known = [k for k, _ in month_choices()]
+    month = wanted if wanted in known or wanted == "all" else known[0]
+    return month, request.args.get("client", type=int)
+
+
+def advance_page(client=None, worker_id=None, error=None, typed=None, status=200):
+    month, list_client = list_filters()
+    client = client or list_client
+    record, people = None, []
+    if worker_id:
+        record = own_worker(worker_id)
+        if client and client != record["client_company_id"]:
+            record, worker_id = None, None   # the company dropdown was changed: the old worker no longer applies
+        else:
+            client = record["client_company_id"]
+    if client:
+        people = company_workers(client)
+    listed = advances(None if month == "all" else month, client, worker_id)
+    history = advances(worker_id=worker_id) if worker_id else []
+    this_month = sum((a.amount for a, _ in history if a.paid_on.strftime("%Y-%m") == today().strftime("%Y-%m")),
+                     Decimal(0))
+    values = None
+    if record:
+        values = dict(record["values"])
+        if not request.args.get("reveal"):
+            values["aadhaar_no"] = V.mask_aadhaar(values.get("aadhaar_no", ""))
+    return render_template(
+        "advance.html", tab="salary", companies=active_companies(), client=client, people=people, w=record,
+        values=values, reveal=request.args.get("reveal"), has_photo=bool(record and photo_of(record["id"])),
+        listed=listed, total=sum((a.amount for a, _ in listed), Decimal(0)), this_month=this_month, month=month,
+        months=month_choices(), modes=PAY_MODES, today_iso=today().isoformat(), error=error, typed=typed or {},
+        saved=request.args.get("saved"), removed=request.args.get("removed")), status
+
+
+@app.get("/salary")
+def salary():
+    return advance_page(request.args.get("client", type=int), request.args.get("worker", type=int))
+
+
+@app.post("/salary/advance")
+def advance_add():
+    worker_id = to_int(request.form.get("worker_id"))
+    record = own_worker(worker_id) if worker_id else abort(404)
+    typed = {k: request.form.get(k, "").strip()[:30] for k in ("amount", "mode", "paid_on")}
+    text = typed["amount"].replace(",", "")
+    amount = Decimal(text) if re.fullmatch(r"\d{1,7}(\.\d{1,2})?", text) else Decimal(0)
+    try:
+        paid_on = date.fromisoformat(typed["paid_on"])
+    except ValueError:
+        paid_on = None
+    error = None
+    if amount <= 0:
+        error = "Enter the amount as a number above zero."
+    elif typed["mode"] not in PAY_MODES:
+        error = "Choose the mode of payment."
+    elif paid_on is None or not date(2020, 1, 1) <= paid_on <= today():
+        error = "Enter the date the money was given. It cannot be in the future."
+    if error:
+        return advance_page(record["client_company_id"], worker_id, error, typed, 422)
+    g.db.add(db.Advance(company_id=g.cid, worker_id=worker_id, amount=amount, mode=typed["mode"], paid_on=paid_on,
+                        created_by=g.uid))
+    g.db.commit()
+    return redirect(url_for("salary", worker=worker_id, saved=1, month=paid_on.strftime("%Y-%m")), 303)
+
+
+@app.post("/salary/advance/<int:advance_id>/delete")
+def advance_delete(advance_id):
+    found = g.db.query(db.Advance).filter_by(id=advance_id, company_id=g.cid).first() or abort(404)
+    worker_id, month = found.worker_id, found.paid_on.strftime("%Y-%m")
+    g.db.delete(found)
+    g.db.commit()
+    return redirect(url_for("salary", worker=worker_id, removed=1, month=month), 303)
+
+
+@app.get("/salary/advances.xlsx")
+def advances_xlsx():
+    month, client = list_filters()
+    worker_id = request.args.get("worker", type=int)
+    listed = advances(None if month == "all" else month, client, worker_id)
+    rows = [[n, a.paid_on.strftime("%d/%m/%Y"), w["code"], w["values"].get("name", ""),
+             w["values"].get("father_husband_name", ""), w["company"], w["values"].get("department", ""),
+             w["values"].get("account_no", ""), w["values"].get("ifsc", ""), a.mode, float(a.amount), ""]
+            for n, (a, w) in enumerate(listed, 1)]
+    return excel(f"advances-{month}.xlsx", [("Advances", [
+        "S.NO", "Date", "Code", "NAME", "FATHER NAME", "Company", "DEPARTMENT", "Account No", "IFSC Code",
+        "Mode", "ADVANCE AMT.", "SIGN"], rows)])
+
+
+# ---------- salary: sheets from the attendance Excel ----------
+def match_rows(rows, people):
+    """Put a worker on each row whose name AND father's name match exactly one saved worker. Anything less is
+    left for the user: bank details must never be attached on a guess."""
+    index = {}
+    for r in people:
+        key = (S.norm(r["values"].get("name")), S.norm(r["values"].get("father_husband_name")))
+        index.setdefault(key, []).append(r["id"])
+    for row in rows:
+        key = (S.norm(row["name"]), S.norm(row["father"]))
+        found = index.get(key, [])
+        row["worker_id"] = found[0] if all(key) and len(found) == 1 else None
+
+
+def own_run(run_id):
+    return g.db.query(db.SalaryRun).filter_by(id=run_id, company_id=g.cid).first() or abort(404)
+
+
+def run_people(run):
+    """The workers a run's rows may be matched to: its company's, or all of them when the sheet named none."""
+    return company_workers(run.client_company_id) if run.client_company_id else company_workers(None)
+
+
+def run_company(run, saved):
+    if run.client_company_id:
+        return company_name(run.client_company_id)
+    return saved.get("client") or run.title or "Company not named in the sheet"
+
+
+def run_rows(run):
+    """(rows with saved details and advance filled in, notes for the user, the workers to match, saved data).
+    What the uploaded sheet says wins; the app's records fill what the sheet does not give."""
+    saved = json.loads(run.data.decode("utf-8"))
+    from_sheet = saved.get("has_adv", False)
+    people = run_people(run)
+    by_id = {r["id"]: r for r in people}
+    drawn = {}
+    for a, w in advances(run.adv_month, run.client_company_id or None):
+        drawn[w["id"]] = drawn.get(w["id"], Decimal(0)) + a.amount
+    days = month_range(run.month)[1].day
+    rows, used, twice, negative, differ, over, filled = [], set(), [], [], [], [], []
+    for row in saved["rows"]:
+        record = by_id.get(row["worker_id"])
+        values = record["values"] if record else {}
+        typed = row.get("adv") if from_sheet else None   # None: the sheet says nothing about this row
+        row = dict(row, code=record["code"] if record else "", advance=Decimal(str(typed or 0)),
+                   **{k: row.get(k) or values.get(k, "") for k in S.DETAILS})
+        if record:
+            if record["id"] in used:
+                twice.append(row["name"])   # the advance is taken back once, on the first row
+            elif typed is None:
+                row["advance"] = drawn.get(record["id"], Decimal(0))
+                if from_sheet and row["advance"]:
+                    filled.append(f"{row['name']} ({row['advance']:,.2f})")
+            elif record["id"] in drawn and drawn[record["id"]] != row["advance"]:
+                differ.append(f"{row['name']} (sheet {row['advance']:,.2f}, app {drawn[record['id']]:,.2f})")
+            used.add(record["id"])
+        row["sums"] = S.pay(row, days, row["advance"])
+        if row["sums"]["net"] < 0:
+            negative.append(row["name"])
+        if row["days"] > days:
+            over.append(f"{row['name']} ({row['days']:g})")
+        rows.append(row)
+    notes = list(saved["problems"])
+    if over:
+        notes.append(f"More days than the month's {days}: " + ", ".join(over) + ".")
+    if negative:
+        notes.append("Net pay is below zero for: " + ", ".join(negative) + ".")
+    if twice:
+        notes.append("The same worker is on more than one row: " + ", ".join(twice) + ".")
+    if differ:
+        notes.append("The app's advance records differ from the sheet's ADV column, and the sheet's figure is "
+                     "used: " + ", ".join(differ) + ".")
+    if filled:
+        notes.append("The sheet's ADV cell was empty, so the advance recorded in the app is deducted for: "
+                     + ", ".join(filled) + ".")
+    missed = [f"{by_id[i]['code']} {by_id[i]['values'].get('name', '')} ({drawn[i]:,.2f})"
+              for i in drawn if i in by_id and i not in used]
+    if missed:
+        notes.append(("Check: these workers have an advance in the app but are on no matched row. If the sheet's ADV "
+                      "column does not already have it, it is NOT deducted: " if from_sheet else
+                      "These workers drew an advance but are on no matched row, so it is NOT deducted: ")
+                     + ", ".join(missed) + ".")
+    blank = [(label, sum(1 for r in rows if not r[k])) for k, label in zip(S.DETAILS, (
+        "ESI number", "joining date", "mobile", "account number", "IFSC"))]
+    if any(n for _, n in blank):
+        notes.append("Still blank, because neither the sheet nor the app has it: "
+                     + ", ".join(f"{label} on {n} rows" for label, n in blank if n) + ".")
+    return rows, notes, people, saved
+
+
+def sheets_page(error=None, app_error=None, chosen=None, ask_month=False, status=200):
+    runs = g.db.query(db.SalaryRun).filter_by(company_id=g.cid).order_by(db.SalaryRun.id.desc()).all()
+    listed = [(r, run_company(r, json.loads(r.data.decode("utf-8")))) for r in runs]
+    return render_template("sheets.html", tab="salary", companies=active_companies(), chosen=chosen or {},
+                           months=month_choices(), error=error, app_error=app_error, ask_month=ask_month,
+                           runs=listed, month_label=month_label), status
+
+
+@app.get("/salary/sheets")
+def salary_sheets():
+    return sheets_page()
+
+
+@app.get("/salary/sheets.xlsx")
+def salary_sheets_xlsx():
+    runs = g.db.query(db.SalaryRun).filter_by(company_id=g.cid).order_by(db.SalaryRun.id.desc())
+    rows = []
+    for r in runs:
+        saved = json.loads(r.data.decode("utf-8"))
+        rows.append([run_company(r, saved), month_label(r.month),
+                     "App records" if saved.get("source") == "app" else "Excel upload", len(saved["rows"]),
+                     r.created_at.strftime("%d/%m/%Y")])
+    return excel("salary-sheets.xlsx", [("Salary sheets", [
+        "Company", "Salary month", "Made from", "Workers", "Made on"], rows)])
+
+
+def keep_run(client_company_id, month, title, data):
+    run = db.SalaryRun(company_id=g.cid, client_company_id=client_company_id, month=month, adv_month=month,
+                       title=title, data=json.dumps(data).encode("utf-8"))
+    g.db.add(run)
+    g.db.commit()
+    return redirect(url_for("salary_run", run_id=run.id), 303)
+
+
+def named_company(client):
+    """The portal company whose name is in the sheet's "M/s ..." line, when exactly one is."""
+    wanted = f" {S.norm(client)} "
+    names = [(c, f" {S.norm(c['name'])} ") for c in portal_companies()] if wanted.strip() else []
+    found = [c for c, name in names if name.strip() and (name in wanted or wanted in name)]
+    return found[0]["id"] if len(found) == 1 else None
+
+
+@app.post("/salary/sheets")
+def salary_upload():
+    upload_ = request.files.get("sheet")
+    if not upload_ or not upload_.filename:
+        return sheets_page("Choose the Excel file.", status=422)
+    data = upload_.stream.read(MAX_SHEET + 1)
+    if len(data) > MAX_SHEET:
+        return sheets_page("That Excel file is too big (2 MB at most).", status=422)
+    try:
+        found = S.read_input(data, upload_.filename)
+    except ValueError as err:
+        return sheets_page(str(err), status=422)
+    typed = request.form.get("month", "")   # only asked for when neither the sheet nor its file name has one
+    month = found["month"] or (typed if typed in [k for k, _ in month_choices()] else None)
+    if month is None:
+        return sheets_page("The sheet and its file name do not say which month this is. Choose the month, pick the "
+                           "file again and press the button.", ask_month=True, status=422)
+    client = named_company(found["client"]) or named_company(found["title"])
+    match_rows(found["rows"], company_workers(client))
+    if client is None:   # the sheet names no company we know: take it from the matched workers, if they agree
+        ids = {row["worker_id"] for row in found["rows"] if row["worker_id"]}
+        owners = {r["client_company_id"] for r in company_workers(None) if r["id"] in ids}
+        client = owners.pop() if len(owners) == 1 else None
+        if client and not found["client"]:
+            found["client"] = company_name(client)
+        else:
+            client = None
+    return keep_run(client or 0, month, found["title"], {
+        "source": "excel", "rows": found["rows"], "problems": found["problems"], "has_adv": found["has_adv"],
+        "client": found["client"], "address": found["address"]})
+
+
+def records_rows(company_id, month):
+    """Salary rows from the app's own records: present days (an In and an Out on a Working day), the hours above
+    the worker's usual hours as OT, and the saved current salary."""
+    year, number_ = map(int, month.split("-"))
+    rows, problems = [], []
+    for r in company_workers(company_id):
+        hours_per_day = A.get_pay_setting(g.db, g.cid, r["id"])[0]
+        days = A.month_days(g.db, g.cid, r["id"], year, number_)
+        worked = [(d["type"], d["hours"]) for d in days if d["type"] == "Working" and d["hours"]]
+        name = r["values"].get("name") or "Worker " + r["code"]
+        half = sum(1 for d in days if (d["in"] and not d["out"]) or (d["in2"] and not d["out2"]))
+        if half:
+            problems.append(f"{name}: {half} days have an In with no Out, which is not counted.")
+        if not worked:
+            continue
+        rate = A.get_pay_setting(g.db, g.cid, r["id"])[1]
+        if hours_per_day != 8 or rate != 1:
+            problems.append(f"{name}: saved as {hours_per_day:g} hours a day and overtime at {rate:g} times. The sheet "
+                            "pays overtime at 1 time over an 8 hour day, so it differs from the attendance page.")
+        basic = A.parse_amount(r["values"].get("current_salary", ""))
+        if not basic:
+            problems.append(f"{name}: no current salary saved, so the pay is 0.")
+        rows.append({"name": name, "father": r["values"].get("father_husband_name", ""),
+                     "department": r["values"].get("department", ""), "unit": "", "sign": "",
+                     "basic": basic or 0, "days": len(worked),
+                     "ot": A.pay_summary(worked, None, 0, hours_per_day, 1)["overtime_hours"],
+                     "hra": 0, "conv": 0, "worker_id": r["id"]})
+    return rows, problems
+
+
+@app.post("/salary/sheets/app")
+def salary_from_records():
+    chosen = {"client": to_int(request.form.get("client_company_id")), "month": request.form.get("month", "")}
+    company = active_company(chosen["client"])
+    if company is None:
+        return sheets_page(app_error="Choose the company.", chosen=chosen, status=422)
+    if chosen["month"] not in [k for k, _ in month_choices()]:
+        return sheets_page(app_error="Choose the month.", chosen=chosen, status=422)
+    give_codes()
+    rows, problems = records_rows(company["id"], chosen["month"])
+    if not rows:
+        return sheets_page(app_error=f"No worker of {company['name']} has a day with both In and Out in "
+                           f"{month_label(chosen['month'])}. Mark attendance first.", chosen=chosen, status=422)
+    return keep_run(company["id"], chosen["month"], company["name"][:120], {
+        "source": "app", "rows": rows, "problems": problems, "has_adv": False, "client": company["name"],
+        "address": ""})
+
+
+def run_page(run, errors=(), status=200):
+    rows, notes, people, saved = run_rows(run)
+    return render_template("run.html", tab="salary", run=run, rows=rows, notes=notes, people=people, data=saved,
+                           company=run_company(run, saved), month_label=month_label,
+                           unmatched=sum(1 for r in rows if not r["code"]), errors=errors,
+                           saved=request.args.get("saved")), status
+
+
+@app.get("/salary/sheets/<int:run_id>")
+def salary_run(run_id):
+    return run_page(own_run(run_id))
+
+
+@app.post("/salary/sheets/<int:run_id>/match")
+def salary_match(run_id):
+    run = own_run(run_id)
+    saved = json.loads(run.data.decode("utf-8"))
+    codes = {r["code"].upper(): r["id"] for r in run_people(run)}
+    errors = []
+    for n, row in enumerate(saved["rows"]):
+        if f"code_{n}" not in request.form:
+            continue
+        code = request.form[f"code_{n}"].strip().upper()
+        if code and code not in codes:
+            errors.append(f"{row['name']}: there is no worker {code[:20]} to match.")
+        else:
+            row["worker_id"] = codes.get(code)
+    run.data = json.dumps(saved).encode("utf-8")   # the good codes are kept even when another one is wrong
+    g.db.commit()
+    if errors:
+        return run_page(run, errors, 422)
+    return redirect(url_for("salary_run", run_id=run.id, saved=1), 303)
+
+
+@app.get("/salary/sheets/<int:run_id>/<any(salary, compliance):kind>.xlsx")
+def salary_download(run_id, kind):
+    run = own_run(run_id)
+    rows, _notes, _people, saved = run_rows(run)
+    company = next((c for c in portal_companies() if c["id"] == run.client_company_id), {})
+    year, month = map(int, run.month.split("-"))
+    name = saved.get("client") or company.get("name", "")
+    address = saved.get("address") or ", ".join(
+        company.get(k, "") for k in ("address_line1", "address_line2", "city", "state") if company.get(k))
+    top = [name, ""] if saved.get("source") == "app" else [run.title or "", f"M/s {name}" if name else ""]
+    headings = [*top, address,
+                f"SALARY SHEET FOR THE MONTH OF {calendar.month_name[month].upper()}-{year % 100:02d}"]
+    data = S.salary_xlsx(headings, month_range(run.month)[1].day, rows, compliance=kind == "compliance",
+                         doubled_ot=saved.get("source") != "app")   # attendance in the app records real hours
+    return xlsx_file(f"{kind}-{name or 'sheet'}-{run.month}.xlsx", data)
+
+
 # ---------- accuracy ----------
-@app.get("/accuracy")
-def accuracy():
+def accuracy_tables():
     changed = func.sum(case((db.Correction.was_changed.is_(True), 1), else_=0))
 
     def table(column):
@@ -888,8 +1333,21 @@ def accuracy():
         return [{"name": LABELS.get(n, n), "total": t, "corrected": int(c), "accepted": t - int(c),
                  "percent": round(100 * (t - int(c)) / t)} for n, t, c in rows]
 
-    per_field = table(db.Correction.field)
+    return table(db.Correction.field), table(db.Correction.source)
+
+
+@app.get("/accuracy")
+def accuracy():
+    per_field, per_source = accuracy_tables()
     total = sum(r["total"] for r in per_field)
-    return render_template("accuracy.html", tab="accuracy", per_field=per_field,
-                           per_source=table(db.Correction.source),
+    return render_template("accuracy.html", tab="accuracy", per_field=per_field, per_source=per_source,
                            overall=round(100 * sum(r["accepted"] for r in per_field) / total) if total else None)
+
+
+@app.get("/accuracy.xlsx")
+def accuracy_xlsx():
+    keys = ("name", "total", "accepted", "corrected", "percent")
+    return excel("accuracy.xlsx", [(title, [first, "Total", "Accepted", "Corrected", "Accepted %"],
+                                    [[r[k] for k in keys] for r in rows])
+                                   for title, first, rows in zip(("Per field", "Per source"), ("Field", "Source"),
+                                                                 accuracy_tables())])

@@ -109,6 +109,11 @@
     show();
   });
 
+  // Advance form: the Today button.
+  all("[data-fill]").forEach(function (b) {
+    b.addEventListener("click", function () { document.getElementById(b.dataset.fill).value = b.dataset.value; });
+  });
+
   // Worker edit mode: Today fills the last day, and any date up to today means the worker has left.
   var endDate = document.getElementById("end_date"), remarkBox = document.getElementById("remark");
   if (endDate && remarkBox) {

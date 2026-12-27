@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}Salary sheets{% endblock %}
+{% block body %}
+<h1>Salary</h1>
+<nav class="sub" aria-label="Salary sections">
+  <a href="{{ url_for('salary') }}">Advance payments</a>
+  <a href="{{ url_for('salary_sheets') }}" aria-current="page">Salary sheets</a>
+</nav>
+<form class="card" method="post" action="{{ url_for('salary_upload') }}" enctype="multipart/form-data"
+      data-wait="Reading the sheet.">
+  <h2>1. Upload an Excel sheet</h2>
+  <p>Choose the file and press the button. The company, month, advances and worker details are read from it.</p>
+  {% if error %}<p class="notice bad" role="alert">{{ error }}</p>{% endif %}
+  {% if ask_month %}<label for="up_month">Salary month</label><select id="up_month" name="month">
+    {% for value, text in months %}<option value="{{ value }}">{{ text }}</option>{% endfor %}</select>{% endif %}
+  <label for="sheet">Excel file (.xlsx)</label><input id="sheet" type="file" name="sheet" accept=".xlsx" required>
+  <p class="hint">An attendance sheet or a salary sheet with an ACTUAL tab. Without an ADV column, the advances recorded in the app for that month are deducted.</p>
+  <p class="row"><button class="primary">Make sheets from the file</button></p>
+</form>
+<form class="card" method="post" action="{{ url_for('salary_from_records') }}">
+  <h2>2. Import from the app's records</h2>
+  <p>Days and overtime come from Attendance, salary and bank details from the workers' records, advances from Advance payments.</p>
+  {% if app_error %}<p class="notice bad" role="alert">{{ app_error }}</p>{% endif %}
+  <div class="grid">
+    <div><label for="client">Company</label><select id="client" name="client_company_id" required><option value="">Choose the company</option>
+      {% for c in companies %}<option value="{{ c.id }}"{% if c.id == chosen.client %} selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></div>
+    <div><label for="month">Salary month</label><select id="month" name="month">
+      {% for value, text in months %}<option value="{{ value }}"{% if value == (chosen.month or months[0][0]) %} selected{% endif %}>{{ text }}</option>{% endfor %}</select></div>
+  </div>
+  <p class="hint">A day counts when it is marked Working and has both In and Out. Hours above the worker's usual hours are overtime.</p>
+  <p class="row"><button class="primary">Make sheets from app records</button></p>
+</form>
+{% if runs %}
+<section><h2 class="head">Sheets made before</h2>
+<div class="card"><a class="btn" href="{{ url_for('salary_sheets_xlsx') }}">Download Excel</a></div>
+<div class="tablewrap">
+<table class="cards">
+  <thead><tr><th>Company</th><th>Salary month</th><th>Made on</th><th>Open</th></tr></thead>
+  <tbody>
+  {% for r, name in runs %}
+  <tr><td data-label="Company">{{ name }}</td><td data-label="Month">{{ month_label(r.month) }}</td>
+    <td data-label="Made on">{{ r.created_at.strftime("%d/%m/%Y") }}</td>
+    <td data-label="Open"><a href="{{ url_for('salary_run', run_id=r.id) }}">Open</a></td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div></section>
+{% endif %}
+{% endblock %}

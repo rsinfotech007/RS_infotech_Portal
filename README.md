@@ -10,7 +10,20 @@ API, no cloud OCR, no outside network call.
 - **Upload**: choose the company first, then add pictures (JPG, PNG or WebP; at most 10 pictures and 20 MB a time).
 - **Review**: values to check come first, with the handwritten line or the source document beside them. Required:
   the company, the fields printed on the form, and the worker's permission.
-- **Worker codes**: each saved worker gets a permanent code from the company's first four letters and a\n  running number, for example ABCD-03. Companies with the same four letters share one numbering.\n- **Editing a saved worker**: the View / Edit switch on the worker's page makes every field and the photo\n  editable, with one Save. Correcting the company to one with other letters gives the worker a new code.\n- **Workers**: search, filters, CSV export, one-page PDF with Hindi labels. On a worker's page, change the remark
+- **Worker codes**: each saved worker gets a permanent code from the company's first four letters and a\n  running number, for example ABCD-03. Companies with the same four letters share one numbering.\n- **Editing a saved worker**: the View / Edit switch on the worker's page makes every field and the photo\n  editable, with one Save. Correcting the company to one with other letters gives the worker a new code.\n- **Salary, advance payments**: pick a company and worker to see their details and photo, then record the amount,
+  mode and date. An advance can be removed if it was typed wrongly.
+- **Salary sheets**: upload an Excel file, with nothing to choose, or import from the app's own records. The upload takes the attendance
+  sheet or a salary sheet with an ACTUAL tab (headings NAME OF EMPLOYEES, BASIC SALARY, DAY, OT;
+  FATHER NAME, DEPARTMENT, DESIGNATION, LOCATION, HRA and CONV if present) and download a salary sheet and a
+  compliance sheet with live formulas. A row is matched to a saved worker only when name and father's name both
+  match; otherwise type the worker's code. Company, month, ADV and worker details are read from the sheet or file
+  name; without an ADV column the app's advances for that month are deducted (2% interest on the
+  part above 5,000). The import counts days marked Working with both In and Out, takes hours above the usual hours
+  as overtime and uses each worker's current salary. The compliance sheet has no advance or interest columns and, for an uploaded file, its OT column is half the file's OT (the company's OT figure is twice the hours worked); its pay
+  is the same as the salary sheet.
+- **Excel downloads**: every list (workers, attendance, a worker's month, advances, salary sheets, accuracy,
+  word lists).
+- **Workers**: search, filters, Excel download, one-page PDF with Hindi labels. On a worker's page, change the remark
   (Working, On Leave, Left) and end date, and edit salary, PF and ESIC numbers.
   Aadhaar numbers are masked unless you ask to see them.
 - **Attendance**: In / Out / Clear for today, Working or Holiday (Sundays start as Holiday), and a month view per

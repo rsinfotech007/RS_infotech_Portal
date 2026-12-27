@@ -3,6 +3,7 @@
 {% block body %}
 <h1>Settings</h1>
 <p>The app matches handwriting against these words. Add new ones with "Remember this" on the Review page.</p>
+<p><a class="btn" href="{{ url_for('settings_xlsx') }}">Download Excel</a></p>
 {% for name, values in words.items() %}
 <section><h2 class="head">{{ name|capitalize }} ({{ values|length }})</h2>
   <div class="card"><ul class="words">{% for v in values %}<li>{{ v }}{% if v in own.get(name, []) %} <span class="hint">added by you</span>{% endif %}</li>{% endfor %}</ul></div>

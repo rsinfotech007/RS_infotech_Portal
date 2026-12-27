@@ -7,6 +7,7 @@
 <div class="card"><p>No saved workers yet, so there is nothing to measure. Save a record on the Review page.</p></div>
 {% else %}
 <dl class="metrics"><div><dt>Overall accepted unchanged</dt><dd>{{ overall }}%</dd></div></dl>
+<p><a class="btn" href="{{ url_for('accuracy_xlsx') }}">Download Excel</a></p>
 {% for title, first, rows in [("Per field", "Field", per_field), ("Per source / engine", "Source", per_source)] %}
 <section><h2 class="head">{{ title }}</h2>
 <div class="tablewrap">

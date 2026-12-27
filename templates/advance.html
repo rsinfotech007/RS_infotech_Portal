@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}Advance payments{% endblock %}
+{% block body %}
+<h1>Salary</h1>
+<nav class="sub" aria-label="Salary sections">
+  <a href="{{ url_for('salary') }}" aria-current="page">Advance payments</a>
+  <a href="{{ url_for('salary_sheets') }}">Salary sheets</a>
+</nav>
+{% if saved %}<p class="notice ok" role="status">Advance recorded.</p>{% endif %}
+{% if removed %}<p class="notice ok" role="status">Advance removed.</p>{% endif %}
+<form class="card" method="get" action="{{ url_for('salary') }}">
+  <div class="grid">
+    <div><label for="client">Company</label><select id="client" name="client" data-autosubmit><option value="">Choose a company</option>
+      {% for c in companies %}<option value="{{ c.id }}"{% if c.id == client %} selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></div>
+    <div><label for="worker">Worker name</label><select id="worker" name="worker" data-autosubmit{% if not client %} disabled{% endif %}>
+      <option value="">{{ "Choose a worker" if client else "Choose a company first" }}</option>
+      {% for p in people %}<option value="{{ p.id }}"{% if w and p.id == w.id %} selected{% endif %}>{{ p["values"].get("name") or "Worker" }} ({{ p.code }}{% if p["values"].get("father_husband_name") %}, {{ p["values"]["father_husband_name"] }}{% endif %})</option>{% endfor %}
+    </select></div>
+  </div>
+  <input type="hidden" name="month" value="{{ month }}">
+</form>
+
+{% if w %}
+<div class="card">
+  <h2>{{ values.get("name") or "Worker " ~ w.code }}</h2>
+  <div class="who">
+    {% if has_photo %}<img class="photo" src="{{ url_for('worker_photo', worker_id=w.id) }}" alt="Photo of {{ values.get('name') }}">{% endif %}
+    <dl class="kv">
+      {% for label, value in [("Code", w.code), ("Company", w.company), ("Father / husband name", values.get("father_husband_name")),
+          ("Department", values.get("department")), ("Designation", values.get("designation")), ("Remark", values.get("remark")),
+          ("Joining date", values.get("joining_date")), ("Mobile", values.get("mobile")), ("Aadhaar number", values.get("aadhaar_no")),
+          ("ESIC number", values.get("esic_no")), ("Bank", values.get("bank_name")), ("Account number", values.get("account_no")),
+          ("IFSC", values.get("ifsc")), ("Current salary", values.get("current_salary"))] %}
+      <div><dt>{{ label }}</dt><dd>{{ value or "-" }}</dd></div>
+      {% endfor %}
+    </dl>
+  </div>
+  <p class="row">
+    {% if not reveal %}<a class="btn" href="{{ url_for('salary', worker=w.id, month=month, reveal=1) }}">Show full Aadhaar</a>{% endif %}
+    <a class="btn" href="{{ url_for('worker', worker_id=w.id) }}">Open full record</a></p>
+</div>
+<form class="card" method="post" action="{{ url_for('advance_add') }}">
+  <h2>New advance</h2>
+  <p>Taken this month: ₹{{ "{:,.2f}".format(this_month) }}</p>
+  {% if error %}<p class="notice bad" role="alert">{{ error }}</p>{% endif %}
+  <input type="hidden" name="worker_id" value="{{ w.id }}">
+  <div class="grid">
+    <div><label for="amount">Amount (₹)</label><input id="amount" name="amount" inputmode="decimal" required value="{{ typed.amount }}"></div>
+    <div><label for="mode">Mode of payment</label><select id="mode" name="mode" required><option value="">Choose</option>
+      {% for m in modes %}<option{% if m == typed.mode %} selected{% endif %}>{{ m }}</option>{% endfor %}</select></div>
+    <div><label for="paid_on">Date</label><div class="datefield">
+      <input id="paid_on" name="paid_on" type="date" required max="{{ today_iso }}" value="{{ typed.paid_on or today_iso }}">
+      <button type="button" data-fill="paid_on" data-value="{{ today_iso }}">Today</button></div></div>
+  </div>
+  <p class="row"><button class="primary">Record advance</button></p>
+</form>
+{% endif %}
+
+<section><h2 class="head">{{ "This worker's advances" if w else "Advances given" }}</h2>
+<div class="card">
+  <form method="get" action="{{ url_for('salary') }}">
+    {% if w %}<input type="hidden" name="worker" value="{{ w.id }}">{% else %}<input type="hidden" name="client" value="{{ client or '' }}">{% endif %}
+    <label for="month">Month</label>
+    <select id="month" name="month" data-autosubmit><option value="all"{% if month == "all" %} selected{% endif %}>All months</option>
+      {% for value, text in months %}<option value="{{ value }}"{% if value == month %} selected{% endif %}>{{ text }}</option>{% endfor %}
+    </select>
+  </form>
+  <p>{{ listed|length }} {{ 'payment' if listed|length == 1 else 'payments' }}, ₹{{ "{:,.2f}".format(total) }} in all.</p>
+  <p><a class="btn" href="{{ url_for('advances_xlsx', month=month, client=client, worker=w.id if w else None) }}">Download Excel</a></p>
+</div>
+<div class="tablewrap">
+<table class="cards">
+  <thead><tr><th>Date</th><th>Worker</th><th>Company</th><th>Mode</th><th>Amount</th><th>Remove</th></tr></thead>
+  <tbody>
+  {% for a, p in listed %}
+  <tr>
+    <td data-label="Date">{{ a.paid_on.strftime("%d/%m/%Y") }}</td>
+    <td data-label="Worker"><a href="{{ url_for('salary', worker=p.id, month=month) }}">{{ p["values"].get("name") or "Worker " ~ p.code }}</a><br><span class="hint">{{ p.code }}</span></td>
+    <td data-label="Company">{{ p.company or "-" }}</td>
+    <td data-label="Mode">{{ a.mode }}</td>
+    <td data-label="Amount">₹{{ "{:,.2f}".format(a.amount) }}</td>
+    <td data-label="Remove"><form method="post" action="{{ url_for('advance_delete', advance_id=a.id) }}">
+      <button class="link" data-confirm="Remove the advance of ₹{{ '{:,.2f}'.format(a.amount) }} for {{ p['values'].get('name') }}?">Remove</button></form></td>
+  </tr>
+  {% else %}<tr><td colspan="6">No advances recorded.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div></section>
+{% endblock %}

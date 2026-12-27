@@ -34,6 +34,15 @@ def text(response):
     return response.get_data(as_text=True)
 
 
+def cells(response):
+    """Every cell of a downloaded Excel file, as one string."""
+    from openpyxl import load_workbook
+    assert response.status_code == 200
+    book = load_workbook(io.BytesIO(response.data), read_only=True)
+    return " | ".join(str(v) for sheet in book.worksheets for row in sheet.iter_rows(values_only=True)
+                      for v in row if v is not None)
+
+
 def urls(ids):
     """Every (method, url) of the app, with the given ids in the <int:> places."""
     adapter = web.app.url_map.bind("localhost")
@@ -43,7 +52,9 @@ def urls(ids):
         for method in sorted(rule.methods - {"HEAD", "OPTIONS"}):
             actions = ["in", "out", "clear", "state", "shifts", "lastout"] if "action" in rule.arguments else [None]
             for action in actions:
-                values = {k: ids[k] for k in rule.arguments if k in ids}
+                values = {k: ids.get(k, 1) for k in rule.arguments if k in ids or k in ("advance_id", "run_id")}
+                if "kind" in rule.arguments:
+                    values["kind"] = "salary"
                 if action:
                     values["action"] = action
                 if "name" in rule.arguments:
@@ -63,9 +74,9 @@ def test_another_portal_company_gets_404_on_every_record_url(engine, make_client
             r = outsider.open(url, method=method, data={"remark": "Left", "active": "0"})
             assert r.status_code == 404, (method, url, r.status_code)
     assert tried >= 15
-    for url in ("/", "/workers", "/workers?q=Hidden", "/workers.csv?reveal=1", "/attendance",
+    for url in ("/", "/workers", "/workers?q=Hidden", "/workers.xlsx?reveal=1", "/attendance",
                 "/accuracy", "/review", f"/attendance?client={client_company}"):
-        body = text(outsider.get(url))
+        body = (cells if "xlsx" in url else text)(outsider.get(url))
         assert "Hidden Person" not in body and "Secret Ltd" not in body, url
     assert query(engine, db.Attendance) == []
 
@@ -224,11 +235,13 @@ def test_too_large_a_request_is_refused(make_client, monkeypatch):
 def test_aadhaar_is_masked_until_asked_and_text_is_escaped(engine, make_client):
     worker = add_worker(engine, "<script>x</script>", aadhaar_no="123412341234", designation="=1+1")
     c = make_client()
-    for url in ("/workers", "/workers.csv", f"/workers/{worker}"):
-        body = text(c.get(url))
+    for url in ("/workers", "/workers.xlsx", f"/workers/{worker}"):
+        body = (cells if "xlsx" in url else text)(c.get(url))
         assert "123412341234" not in body and "XXXX XXXX 1234" in body, url
-    assert "123412341234" in text(c.get("/workers.csv?reveal=1"))
-    assert "'=1+1" in text(c.get("/workers.csv"))                      # no spreadsheet formulas
+    assert "123412341234" in cells(c.get("/workers.xlsx?reveal=1"))
+    from openpyxl import load_workbook
+    sheet = load_workbook(io.BytesIO(c.get("/workers.xlsx").data)).active
+    assert [x.data_type for x in sheet[2] if x.value == "=1+1"] == ["s"]   # kept as text, never a formula
     assert "<script>x" not in text(c.get(f"/workers/{worker}"))
 
 
@@ -509,11 +522,11 @@ def test_workers_of_a_deactivated_or_vanished_company_still_display_it(engine, m
     add_worker(engine, "W Two", client_company_id=kept)
     set_active(gone, False)
     c = make_client()
-    for url in ("/workers", f"/workers/{w_gone}", "/workers.csv", "/attendance"):
-        assert "Gone Co" in text(c.get(url)), url
-    for url in ("/workers", f"/workers/{w_vanished}", "/workers.csv", "/attendance"):
+    for url in ("/workers", f"/workers/{w_gone}", "/workers.xlsx", "/attendance"):
+        assert "Gone Co" in (cells if "xlsx" in url else text)(c.get(url)), url
+    for url in ("/workers", f"/workers/{w_vanished}", "/workers.xlsx", "/attendance"):
         r = c.get(url)
-        assert r.status_code == 200 and "Unknown company" in text(r), url
+        assert r.status_code == 200 and "Unknown company" in (cells if "xlsx" in url else text)(r), url
     assert c.get(f"/workers/{w_gone}/pdf").status_code == 200
     assert f'<option value="{gone}"' not in text(c.get("/workers"))                    # but it is not offered
 
@@ -609,7 +622,7 @@ def test_each_worker_gets_a_code_from_its_company(engine, make_client):
     for code in ("ABCD-01", "ABCD-02", "ZEDC-01"):
         assert code in page, code
     assert "Code ABCD-01" in text(c.get(f"/workers/{first}"))
-    assert "ABCD-02" in text(c.get("/workers.csv")) and "ABCD-02" in text(c.get("/attendance"))
+    assert "ABCD-02" in cells(c.get("/workers.xlsx")) and "ABCD-02" in text(c.get("/attendance"))
     assert "1 of 3 workers" in text(c.get("/workers?q=abcd-02"))
     assert "ABCD-01" in text(make_client(company_id=2).get("/workers"))   # each portal company counts on its own
 

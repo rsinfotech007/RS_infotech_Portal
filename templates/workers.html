@@ -19,7 +19,7 @@
   <label class="check"><input type="checkbox" name="unconfirmed" value="1"{% if f.unconfirmed %} checked{% endif %}> Only records with unconfirmed fields</label>
   <label class="check"><input type="checkbox" name="reveal" value="1"{% if f.reveal %} checked{% endif %}> Show full Aadhaar numbers (also in the export)</label>
   <p class="row"><button class="primary">Apply</button> <a class="btn" href="{{ url_for('workers') }}">Clear</a>
-    <a class="btn" href="{{ url_for('workers_csv', **request.args.to_dict(flat=False)) }}">Export CSV</a></p>
+    <a class="btn" href="{{ url_for('workers_xlsx', **request.args.to_dict(flat=False)) }}">Download Excel</a></p>
 </form>
 <p>{{ found }} of {{ total }} workers</p>
 <div class="tablewrap">

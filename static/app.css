@@ -71,6 +71,8 @@ fieldset.day legend { font-size: 1rem; }
 .ink.wide { max-height: none; width: 100%; max-width: 700px; }
 input.doubt { border: 3px dashed var(--accent) !important; }
 td form { margin: .15rem 0; }
+td input[list] { min-width: 8rem; }
+.who > .kv { flex: 1 1 20rem; }
 .datefield { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .datefield input { flex: 1 1 11rem; min-width: 0; }
 
@@ -125,8 +127,8 @@ dd { margin: 0; overflow-wrap: anywhere; }
   h1 { font-size: 1.4rem; }
   .card { padding: 1rem; }
   input:not([type=checkbox]):not([type=hidden]), select { font-size: 18px; }
-  .tabs { position: fixed; top: auto; bottom: 0; left: 0; right: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: .35rem; padding: .4rem .4rem calc(.4rem + env(safe-area-inset-bottom)); border-bottom: 0; border-top: 1px solid var(--edge); }
-  .tabs a { padding: 0 .25rem; font-size: .95rem; }
+  .tabs { position: fixed; top: auto; bottom: 0; left: 0; right: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: .35rem; padding: .4rem .4rem calc(.4rem + env(safe-area-inset-bottom)); border-bottom: 0; border-top: 1px solid var(--edge); }
+  .tabs a { padding: 0 .1rem; font-size: .85rem; }
   /* record tables become one card per row */
   .tablewrap:has(table.cards) { max-height: none; background: none; border: 0; overflow: visible; }
   table.cards, table.cards tbody, table.cards tr, table.cards td { display: block; width: 100%; }

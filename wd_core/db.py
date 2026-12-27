@@ -6,8 +6,8 @@ import sys
 import threading
 import weakref
 from datetime import datetime
-from sqlalchemy import (Boolean, Column, Date, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text,
-                        UniqueConstraint, func, inspect, text)
+from sqlalchemy import (Boolean, Column, Date, DateTime, Float, ForeignKey, Integer, LargeBinary, Numeric, String,
+                        Text, UniqueConstraint, func, inspect, text)
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, declarative_base
 from .employment import effective_remark
@@ -121,6 +121,35 @@ class DictionaryWord(Base):
     company_id = _company()
     list_name = Column(String(20), nullable=False)
     value = Column(String(80), nullable=False)
+
+
+class Advance(Base):
+    """Money a worker drew before pay day; taken back on the salary sheet."""
+    __tablename__ = PREFIX + "advances"
+    __table_args__ = OPTS
+    id = _id()
+    company_id = _company()
+    worker_id = _worker(index=True)
+    amount = Column(Numeric(12, 2), nullable=False)
+    mode = Column(String(30), nullable=False)
+    paid_on = Column(Date, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    created_by = Column(Integer)          # portal user id
+
+
+class SalaryRun(Base):
+    """One uploaded attendance sheet. Only what was in the sheet and who each row is; the sheets are worked out
+    again on every download, so an advance entered late is picked up."""
+    __tablename__ = PREFIX + "salary_runs"
+    __table_args__ = OPTS
+    id = _id()
+    company_id = _company()
+    client_company_id = Column(Integer, nullable=False)
+    month = Column(String(7), nullable=False)       # 2026-11
+    adv_month = Column(String(7), nullable=False)   # advances paid in this month are deducted
+    title = Column(String(120))
+    created_at = Column(DateTime, default=datetime.utcnow)
+    data = Column(LargeBinary(16_000_000), nullable=False)   # JSON rows
 
 
 _ready = weakref.WeakSet()
