@@ -46,25 +46,24 @@ def upload(c, data, name="ATT NOV -2026.xlsx", **extra):
 
 
 def test_salary_above_15250_is_hra():
-    assert S.split_basic({"basic": 18500, "hra": 0}) == {"basic": 15250, "hra": 3250, "own_hra": 0}
-    assert S.split_basic({"basic": 15000}) == {"basic": 15000, "hra": 0, "own_hra": 0}
-    assert S.split_basic({"basic": 21000, "hra": 1000}) == {"basic": 15250, "hra": 6750, "own_hra": 1000}
+    assert S.split_basic({"basic": 18500, "hra": 0}) == {"basic": 15250, "hra": 3250}
+    assert S.split_basic({"basic": 15000}) == {"basic": 15000, "hra": 0}
+    assert S.split_basic({"basic": 21000, "hra": 1000}) == {"basic": 15250, "hra": 6750}
 
 
-def test_splitting_off_hra_changes_no_amount():
-    for basic, hra, days in ((16800, 0, 28), (18500, 0, 17), (21000, 0, 29), (25000, 0, 13), (21000, 1000, 30)):
+def test_esi_limit_goes_by_basic_and_the_split_keeps_the_wages():
+    for basic, hra, days in ((16800, 0, 28), (21000, 1000, 30), (25000, 0, 13)):
         row = {"basic": basic, "hra": hra, "days": days, "ot": 41}
-        before = S.pay(dict(row, own_hra=hra), 30, 6000)          # ESI on the basic, as their sheet has it
-        after = S.pay(dict(row, **S.split_basic(row)), 30, 6000)
-        assert [after[k] for k in ("gross", "esic", "lwf", "ded", "net")] == \
-               [before[k] for k in ("gross", "esic", "lwf", "ded", "net")], basic
+        before, after = S.pay(row, 30), S.pay(dict(row, **S.split_basic(row)), 30)
+        assert after["gross"] == before["gross"], basic
+        assert after["esic"] == S.round_half_up(after["gross"] * Decimal("0.0075")), basic    # everyone, after the split
 
 
 def test_sums_match_the_formulas_of_the_clients_sheet():
     row = {"basic": 16800, "days": 28, "ot": 62}
     s = S.pay(row, 30, advance=6000)
-    assert (s["e_basic"], s["gwr"], s["gross"], s["otamt"]) == (15680, 4340, 20020, 31)
-    assert (s["esic"], s["lwf"], s["int"], s["net"]) == (Decimal("117.6"), 35, 20, 13847)
+    assert (s["e_basic"], s["gwr"], s["gross"], s["otamt"]) == (15680, 4051, 19731, 31)
+    assert (s["esic"], s["lwf"], s["int"], s["net"]) == (148, 35, 20, 13528)
     assert S.pay({"basic": 22000, "days": 31, "ot": 69}, 31)["esic"] == 0      # above the ESI limit
     assert S.pay(dict(row, hra=3000, conv=600), 30)["total"] == 20400      # HRA and CONV count towards OT pay
     assert S.pay(row, 30)["int"] == 0 and S.round_half_up("34.5") == 35        # Excel's rounding, not Python's
@@ -134,7 +133,7 @@ def test_sheet_upload_gives_salary_and_compliance_files(engine, setup):
     assert r.status_code == 303
     run = r.headers["Location"]
     page = text(c.get(run))
-    assert "13,847" in page and "1 row is not matched" in page and "not a number" in page and "(40)" in page
+    assert "13,528" in page and "1 row is not matched" in page and "not a number" in page and "(40)" in page
     assert "Download salary sheet" not in page and "Download compliance sheet" not in page    # look first
     for kind, other, mine in (("salary", "compliance", "<th>ADV</th>"), ("compliance", "salary", "<th>OT</th>")):
         seen = text(c.get(f"{run}?view={kind}"))
@@ -148,8 +147,9 @@ def test_sheet_upload_gives_salary_and_compliance_files(engine, setup):
     assert sheet["A1"].value == "SAMPLE CONTRACTOR" and sheet["A2"].value == "M/s Client Test Components"
     assert sheet["A4"].value.endswith("NOVEMBER-26") and sheet["O4"].value == 30
     assert row["ESINumber"] == "0012345" and row["Account No"] == "000123456789" and row["ADV"] == 6000
-    assert row["OT"] == 62 and row["OT AMT."] == "=ROUND(P6/2,0)" and row["GWR"] == "=ROUND(N6/$O$4/8*P6,0)"
-    assert row["NET AMT."] == "=ROUND(V6-AA6,0)" and list(row)[-2:] == ["NET AMT.", "SIGN."] and row["INT"] == "=IF(Y6>5000,(Y6-5000)*2%,0)"
+    assert row["OT"] == 62 and row["OT AMT."] == "=ROUND(P6/2,0)" and row["GWR"] == "=ROUND((R6+S6+T6)/$O$4/8*P6,0)"
+    assert row["NET AMT."] == "=ROUND(V6-AA6,0)" and list(row)[-2:] == ["NET AMT.", "SIGN."] and row["INT"] == "=IF(Y6>5000,ROUND((Y6-5000)*2%,0),0)"
+    assert row["ESIC"] == "=IF(K6<=21000,ROUND(V6*0.75%,0),0)"                # on total wages, OT included
     assert sheet["C7"].value == "=1+1" and sheet["C7"].data_type == "s"
     assert sheet["K8"].value == "=SUM(K6:K7)"
 
@@ -157,7 +157,7 @@ def test_sheet_upload_gives_salary_and_compliance_files(engine, setup):
     head = [x.value for x in sheet[5]]
     row = dict(zip(head, [x.value for x in sheet[6]]))
     assert not {"ADV", "INT", "OT AMT."} & set(head)
-    assert row["OT"] == 31 and row["GWR"] == 4340      # the same pay as the salary sheet
+    assert row["OT"] == 31 and row["GWR"] == 4051      # the same pay as the salary sheet
     assert row["TOTAL DED."].count("+") == 1                     # ESI + LWF only
 
 
@@ -173,7 +173,7 @@ def test_unmatched_row_can_be_matched_by_code_and_missed_advance_is_flagged(engi
     assert 'value="CLIE-01"' in text(c.get(two))                 # the good code was kept
     assert c.post(run + "/match", data={"code_0": "clie-01"}).status_code == 303
     page = text(c.get(run))
-    assert "NOT deducted" not in page and "1,000.00" in page
+    assert "NOT deducted" not in page and ">1,000<" in page
 
 
 def test_the_clients_own_salary_sheet_brings_its_details_and_advance(setup):
@@ -218,7 +218,7 @@ def test_an_empty_adv_cell_uses_the_apps_record_and_a_typed_one_wins(engine, set
     assert [r["adv"] for r in found["rows"]] == [None, 0] and found["rows"][0]["joining_date"] == "15/03/2023"
     run = upload(c, out.getvalue()).headers["Location"]
     page = text(c.get(run))
-    assert "Client Test Components: November 2026" in page and "ADV cell was empty" in page and "700.00" in page
+    assert "Client Test Components: November 2026" in page and "ADV cell was empty" in page and ">700<" in page
     book.active["F4"] = 0
     out = io.BytesIO()
     book.save(out)
@@ -242,7 +242,7 @@ def test_sheets_can_be_made_from_the_apps_own_records(engine, setup):
     r = c.post("/salary/sheets/app", data={"client_company_id": company, "month": "2026-11"})
     assert r.status_code == 303
     page = text(c.get(r.headers["Location"]))
-    assert "1 days have an In with no Out" in page and "100.00" in page
+    assert "1 days have an In with no Out" in page and ">100<" in page
     made = load_workbook(io.BytesIO(c.get(r.headers["Location"] + "/salary.xlsx").data)).active
     row = dict(zip([x.value for x in made[5]], [x.value for x in made[6]]))
     assert (made["A1"].value, row["DAYS"], row["OT"], row["ADV"]) == ("Client Test Components", 2, 2, 100)
@@ -265,7 +265,7 @@ def test_a_sheet_takes_only_its_own_months_advances(setup):
     data = attendance_sheet(("Test One", "Father One", 16800, 30, 0))
     first = upload(c, data).headers["Location"]
     again = upload(c, data, "ATT DEC 2026.xlsx").headers["Location"]
-    assert "1,000.00" in text(c.get(first)) and "1,000.00" not in text(c.get(again))   # its own month only
+    assert ">1,000<" in text(c.get(first)) and ">1,000<" not in text(c.get(again))   # its own month only
 
 
 def test_a_wrong_file_is_refused_with_a_message(setup):
@@ -286,3 +286,56 @@ def test_every_other_list_downloads_as_excel(setup):
     assert "Word" in cells(c.get("/settings.xlsx"))
     for url in ("/salary", "/salary/sheets", "/attendance", f"/attendance/{worker}", "/settings"):
         assert ".xlsx" in text(c.get(url)) or url == "/salary/sheets", url
+
+
+def test_every_amount_is_a_whole_rupee():
+    s = S.pay({"basic": 16111, "days": 13.5, "ot": 18.5}, 31, advance=5555.55)
+    assert all(v == int(v) for k, v in s.items() if k != "total")
+    seen = S.preview(31, [dict(name="A", basic=15000, days=13, ot=7, advance=5555.55)])
+    at = seen["headings"].index("BASIC")
+    assert not any("." in v for v in seen["rows"][0][at:] + seen["total"][at:] + [v for _, v in seen["footer"]])
+
+
+@pytest.mark.parametrize("name, days", [("ATT OCT -2026.xlsx", 31), ("ATT NOV -2026.xlsx", 30),
+                                        ("ATT FEB 2026.xlsx", 28), ("ATT FEB 2028.xlsx", 29)])
+def test_the_divisor_is_the_months_calendar_days(setup, name, days):
+    c = setup[0]
+    run = upload(c, attendance_sheet(("Test One", "Father One", 15000, days, 0)), name).headers["Location"]
+    sheet = load_workbook(io.BytesIO(c.get(run + "/salary.xlsx").data)).active
+    assert sheet["O4"].value == days and ">15,000<" in text(c.get(run))        # a full month pays the salary
+
+
+def test_figures_that_differ_from_the_file_are_listed_with_their_formula(setup):
+    c, company, worker = setup
+    book = Workbook()
+    for line in (["FIRM"], ["NAME", "FATHER NAME", "BASIC SALARY", "DAY", "OT", "BASIC WAGES", "GWR", "TOTAL",
+                            "STATUTORY DEDUCTION", None, "TOTAL DED.", "PAYBLE AMOUNT"],
+                 [None] * 8 + ["E.S.I 0.75%", "LWF 0.02%"],
+                 ["Right Person", "F", 15000, 30, 0, 15000, 0, 15000, 113, 30, 143, 14857],
+                 ["Wrong Person", "F", 16800, 6, 156, 3360, 10920, 14280, 107, 28.56, 135.56, 14144.44]):
+        book.active.append(line)
+    out = io.BytesIO()
+    book.save(out)
+    rows = S.read_input(out.getvalue(), "NOV 2026.xlsx")["rows"]
+    assert rows[1]["given"] == {"wages": 3360, "ot_pay": 10920, "total": 14280, "esic": 107, "lwf": 28.56,
+                                "ded": 135.56, "net": 14144.44}
+    run = upload(c, out.getvalue(), "NOV 2026.xlsx").headers["Location"]
+    page = text(c.get(run))
+    assert "do not match your file" in page and "ROUND(basic wages ÷ 30 ÷ 8 × OT)" in page
+    seen = text(c.get(run + "?view=salary"))
+    assert "Your file: 10,920" in seen and "ROUND(3,360 basic wages ÷ 30 ÷ 8 × 156 OT hours)" in seen
+    assert seen.count('class="diff"') >= 4 and "Show every entry" not in seen
+    assert 'class="diff"' not in text(c.get(run + "?view=compliance"))          # the salary sheet only
+    assert "10,920" in page and "2,184" in page
+    listed = cells(c.get(run + "/differences.xlsx"))
+    assert "Wrong Person" in listed and "Right Person" not in listed and "Basic wages" not in listed
+
+
+def test_no_warning_when_the_file_has_nothing_to_compare_or_agrees(setup):
+    c = setup[0]
+    book = Workbook()
+    for line in (["NAME", "BASIC SALARY", "DAY"], ["A Person", 15000, 30]):
+        book.active.append(line)
+    out = io.BytesIO()
+    book.save(out)
+    assert "do not match" not in text(c.get(upload(c, out.getvalue()).headers["Location"]))

@@ -78,6 +78,9 @@ table.dense th { white-space: normal; vertical-align: bottom; }
 table.dense .btn { min-width: 44px; padding: 0 .5rem; }
 table.sheet th, table.sheet td { padding: .35rem .5rem; font-size: .85rem; white-space: nowrap; border-right: 1px solid var(--edge); }
 table.sheet tr.total td { font-weight: 700; border-top: 2px solid var(--accent); }
+table.sheet td.diff { background: var(--tint); color: var(--dark); font-weight: 700; outline: 2px dashed var(--accent); outline-offset: -3px; cursor: help; }
+table.sheet td.diff::after { content: " \2260"; }
+.tip { position: fixed; z-index: 30; max-width: min(22rem, calc(100vw - 1rem)); white-space: pre-line; background: var(--card); color: var(--ink); border: 2px solid var(--accent); border-radius: 8px; box-shadow: 0 6px 20px rgba(0, 0, 0, .18); padding: .6rem .8rem; font-size: .9rem; pointer-events: none; }
 .datefield { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .datefield input { flex: 1 1 11rem; min-width: 0; }
 

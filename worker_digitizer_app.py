@@ -1400,7 +1400,9 @@ def run_page(run, errors=(), status=200):
         sheet = S.preview(month_range(run.month)[1].day, rows, compliance=view == "compliance",
                           doubled_ot=saved.get("source") != "app")
         sheet["above"] = sheet_headings(run, saved)[1]
-    return render_template("run.html", tab="salary", run=run, rows=rows, notes=notes, people=people, data=saved,
+        sheet["marks"] = S.marks(rows, month_range(run.month)[1].day) if view == "salary" else []
+    days = month_range(run.month)[1].day
+    return render_template("run.html", diff=S.differences(rows, days), days=days, tab="salary", run=run, rows=rows, notes=notes, people=people, data=saved,
                            company=run_company(run, saved), month_label=month_label, view=view, sheet=sheet,
                            unmatched=sum(1 for r in rows if not r["code"]), errors=errors,
                            basic_pay=S.BASIC_PAY, saved=request.args.get("saved")), status
@@ -1409,6 +1411,17 @@ def run_page(run, errors=(), status=200):
 @app.get("/salary/sheets/<int:run_id>")
 def salary_run(run_id):
     return run_page(own_run(run_id))
+
+
+@app.get("/salary/sheets/<int:run_id>/differences.xlsx")
+def salary_differences(run_id):
+    run = own_run(run_id)
+    diff = S.differences(run_rows(run)[0], month_range(run.month)[1].day)
+    return excel(f"differences-{run.month}.xlsx", [
+        ("Columns", ["Column", "Formula used", "Entries that differ", "Your total", "App total"],
+         [[c["label"], c["formula"], c["wrong"], c["yours"], c["ours"]] for c in diff["columns"]]),
+        ("Entries", ["Name", "Column", "Your file", "App", "Difference"],
+         [[x["name"], x["column"], x["yours"], x["ours"], x["ours"] - x["yours"]] for x in diff["entries"]])])
 
 
 @app.post("/salary/sheets/<int:run_id>/match")

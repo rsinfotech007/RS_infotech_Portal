@@ -20,12 +20,17 @@ API, no cloud OCR, no outside network call.
   match; otherwise type the worker's code. Company, month, ADV and worker details are read from the sheet or file
   name; without an ADV column the app's advances for that month are deducted (2% interest on the
   part above 5,000). The import counts days marked Working with both In and Out, takes hours above the usual hours
-  as overtime and uses each worker's current salary. The compliance sheet has no advance or interest columns and, for an uploaded file, its OT column is half the file's OT (the company's OT figure is twice the hours worked); its pay
+  as overtime (OT pay is the salary earned that month ÷ days in the month ÷ 8 × OT hours) and uses each worker's current salary. The compliance sheet has no advance or interest columns and, for an uploaded file, its OT column is half the file's OT (the company's OT figure is twice the hours worked); its pay
   is the same as the salary sheet.
 - **Checking before download**: the result page shows the salary sheet or the compliance sheet in full, one at a
   time, each with its own download button.
-- **Basic and HRA**: the salary figure includes HRA. The sheet's BASIC is up to 15,250 and the rest is HRA. ESI is still
-  worked out on the salary figure as the input writes it, so the split changes no amount.
+- **Differences**: when the uploaded file has its own worked-out columns, the result page lists every entry that
+  differs by more than 1 rupee as a summary per column with the formula used, and downloads the list. In the
+  salary sheet on the page those cells are highlighted; pointing at one shows both figures and the formula.
+- **Days**: the divisor is the month's calendar days (28, 29, 30 or 31).
+- **Basic and HRA**: the salary figure includes HRA. The sheet's BASIC is up to 15,250 and the rest is HRA. ESI is 0.75% of
+  the total wages (OT pay included) for those whose BASIC is 21,000 or less, which after the
+  split is everyone.
 - **Deleting a worker**: the button at the end of the worker's page moves them to the Bin (Settings), hidden
   everywhere. They can be restored for 30 days; after that, at the company's next visit, their details, photo,
   attendance and advances are removed for good. The Bin can also be emptied by hand. A removed worker's code is

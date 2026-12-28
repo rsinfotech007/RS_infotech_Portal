@@ -8,6 +8,18 @@
 {% for e in errors %}<p class="notice bad" role="alert">{{ e }}</p>{% endfor %}
 {% if unmatched %}<p class="notice bad">{{ unmatched }} {{ 'row is' if unmatched == 1 else 'rows are' }} not matched to a saved worker. For them, anything the sheet itself does not give stays blank{% if not data.has_adv %} and no advance is deducted{% endif %}. Open Match rows to saved workers below, type the worker's code and press Save matches.</p>{% endif %}
 {% for n in notes %}<p class="notice">{{ n }}</p>{% endfor %}
+{% if diff.columns %}
+<section id="diff">
+<div class="notice bad" role="alert">{{ diff.entries|length }} entries, for {{ diff.workers }} workers, do not match your file. Open the <a href="{{ url_for('salary_run', run_id=run.id, view='salary', _anchor='sheet') }}">salary sheet</a> to see them highlighted, and check the formulas below before you download: either a formula is wrong or the file was miscalculated. Gaps of ₹1 are rounding and are not listed. {{ days }} days are used for {{ month_label(run.month) }}.</div>
+<div class="tablewrap">
+<table class="cards">
+  <thead><tr><th>Column</th><th>Formula used</th><th>Entries that differ</th><th>Your total</th><th>App total</th></tr></thead>
+  <tbody>{% for c in diff.columns %}<tr><td data-label="Column">{{ c.label }}</td><td data-label="Formula">{{ c.formula }}</td><td data-label="Differ">{{ c.wrong }} of {{ c.checked }}</td><td data-label="Your total">{{ "{:,}".format(c.yours) }}</td><td data-label="App total">{{ "{:,}".format(c.ours) }}</td></tr>{% endfor %}</tbody>
+</table>
+</div>
+<p><a class="btn" href="{{ url_for('salary_differences', run_id=run.id) }}">Download Excel</a></p>
+</section>
+{% endif %}
 <nav class="sub" id="sheet" aria-label="Sheets">
   {% for key, label in [("salary", "Salary sheet"), ("compliance", "Compliance sheet")] %}
   <a href="{{ url_for('salary_run', run_id=run.id, view=None if view == key else key, _anchor='sheet') }}" aria-expanded="{{ 'true' if view == key else 'false' }}"{% if view == key %} aria-current="true"{% endif %}>{{ label }}</a>
@@ -16,14 +28,15 @@
 {% if sheet %}
 <div class="card">
   {% for line in sheet.above if line %}<p><strong>{{ line }}</strong></p>{% endfor %}
-  <p class="hint">Salary above ₹{{ "{:,}".format(basic_pay) }} is shown as HRA. ESI is still worked out on the whole salary figure, as before the split. {% if view == "compliance" %}This sheet leaves out the advance and interest columns{% if data.source != "app" %}, and its OT column is half the OT in your file: the hours actually worked{% endif %}. {% endif %}Check it, then download. A download uses the advances and worker details as they are now, so keep the file you actually pay from.</p>
+  <p class="hint">Salary above ₹{{ "{:,}".format(basic_pay) }} is shown as HRA. ESI is 0.75% of total wages, OT pay included. {% if view == "compliance" %}This sheet leaves out the advance and interest columns{% if data.source != "app" %}, and its OT column is half the OT in your file: the hours actually worked{% endif %}. {% endif %}Check it, then download. A download uses the advances and worker details as they are now, so keep the file you actually pay from.</p>
+  {% if view == "salary" and diff.columns %}<p class="hint">A shaded figure marked ≠ differs from your file. Point at it, or tap it, to see both figures and the formula.</p>{% endif %}
   <p><a class="btn primary" href="{{ url_for('salary_download', run_id=run.id, kind=view) }}">Download {{ view }} sheet</a></p>
 </div>
 <div class="tablewrap">
 <table class="sheet">
   <thead><tr>{% for h in sheet.headings %}<th>{{ h }}</th>{% endfor %}</tr></thead>
   <tbody>
-  {% for line in sheet.rows %}<tr>{% for v in line %}<td>{{ v }}</td>{% endfor %}</tr>{% endfor %}
+  {% for line in sheet.rows %}{% set found = sheet.marks[loop.index0] if sheet.marks else {} %}<tr>{% for v in line %}{% set tip = found.get(loop.index0) %}<td{% if tip %} class="diff" tabindex="0" data-tip="{{ tip }}" aria-label="{{ v }}. {{ tip }}"{% endif %}>{{ v }}</td>{% endfor %}</tr>{% endfor %}
   <tr class="total">{% for v in sheet.total %}<td>{{ v }}</td>{% endfor %}</tr>
   </tbody>
 </table>
@@ -46,7 +59,7 @@
     <td data-label="Days">{{ "%g" % r.days }}</td>
     <td data-label="OT">{{ "%g" % r.ot }}</td>
     <td data-label="Total">{{ "{:,}".format(r.sums.gross) }}</td>
-    <td data-label="Advance">{{ "{:,.2f}".format(r.advance) if r.advance else "-" }}</td>
+    <td data-label="Advance">{{ "{:,.0f}".format(r.advance) if r.advance else "-" }}</td>
     <td data-label="Net">{{ "{:,}".format(r.sums.net) }}</td>
   </tr>
   {% endfor %}

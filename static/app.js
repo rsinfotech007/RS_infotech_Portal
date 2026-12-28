@@ -109,6 +109,29 @@
     show();
   });
 
+  // Salary sheet: the pop-up over a figure that differs from the uploaded file. Fixed, so the scrolling table
+  // cannot cut it off.
+  var tip = null;
+  function hideTip() { if (tip) { tip.remove(); tip = null; } }
+  function showTip(e) {
+    var cell = e.target.closest && e.target.closest("td[data-tip]");
+    if (!cell) return;
+    hideTip();
+    tip = document.createElement("div");
+    tip.className = "tip";
+    tip.setAttribute("role", "tooltip");
+    tip.textContent = cell.dataset.tip;
+    document.body.appendChild(tip);
+    var at = cell.getBoundingClientRect(), box = tip.getBoundingClientRect();
+    tip.style.left = Math.max(8, Math.min(at.left, window.innerWidth - box.width - 8)) + "px";
+    tip.style.top = (at.bottom + box.height + 8 < window.innerHeight ? at.bottom + 4 : Math.max(8, at.top - box.height - 4)) + "px";
+  }
+  document.addEventListener("mouseover", showTip);
+  document.addEventListener("focusin", showTip);
+  document.addEventListener("mouseout", function (e) { if (e.target.closest && e.target.closest("td[data-tip]")) hideTip(); });
+  document.addEventListener("focusout", hideTip);
+  document.addEventListener("scroll", hideTip, true);
+
   // Advance form: the Today button.
   all("[data-fill]").forEach(function (b) {
     b.addEventListener("click", function () { document.getElementById(b.dataset.fill).value = b.dataset.value; });
