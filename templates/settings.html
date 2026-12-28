@@ -1,7 +1,39 @@
 {% extends "base.html" %}
-{% block title %}Word lists{% endblock %}
+{% block title %}Settings{% endblock %}
 {% block body %}
 <h1>Settings</h1>
+<section id="bin"><h2 class="head">Bin ({{ binned|length }})</h2>
+<div class="card">
+  {% if done %}<p class="notice ok" role="status">{{ "Worker restored." if done == "restored" else "Removed for good." }}</p>{% endif %}
+  <p>Deleted workers stay here for {{ bin_days }} days, then they are removed for good, with their photo, attendance and advances.</p>
+  {% if binned %}
+  <p><a class="btn" href="{{ url_for('bin_xlsx') }}">Download Excel</a></p>
+  <form method="post" action="{{ url_for('bin_empty') }}">
+    {% for r in binned %}<input type="hidden" name="worker" value="{{ r.id }}">{% endfor %}
+    <button data-confirm="Empty the Bin? {{ binned|length }} {{ 'worker is' if binned|length == 1 else 'workers are' }} removed for good. This cannot be undone.">Empty the Bin</button>
+  </form>
+  {% else %}<p>The Bin is empty.</p>{% endif %}
+</div>
+{% if binned %}
+<div class="tablewrap">
+<table class="cards">
+  <thead><tr><th>Code</th><th>Name</th><th>Company</th><th>Deleted on</th><th>Days left</th><th>Restore</th><th>Delete</th></tr></thead>
+  <tbody>
+  {% for r in binned %}
+  {% set who = r["values"].get("name") or "Worker " ~ r.code %}
+  <tr>
+    <td data-label="Code">{{ r.code }}</td><td data-label="Name">{{ who }}</td><td data-label="Company">{{ r.company or "-" }}</td>
+    <td data-label="Deleted on">{{ r.deleted_at.strftime("%d/%m/%Y") }}</td><td data-label="Days left">{{ r.days_left }}</td>
+    <td data-label="Restore"><form method="post" action="{{ url_for('bin_restore', worker_id=r.id) }}"><button>Restore</button></form></td>
+    <td data-label="Delete"><form method="post" action="{{ url_for('bin_delete', worker_id=r.id) }}"><button class="link" data-confirm="Remove {{ who }} ({{ r.code }}) for good? This cannot be undone.">Delete for good</button></form></td>
+  </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endif %}
+</section>
+<h2>Word lists</h2>
 <p>The app matches handwriting against these words. Add new ones with "Remember this" on the Review page.</p>
 <p><a class="btn" href="{{ url_for('settings_xlsx') }}">Download Excel</a></p>
 {% for name, values in words.items() %}

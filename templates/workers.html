@@ -3,6 +3,7 @@
 {% block title %}Workers{% endblock %}
 {% block body %}
 <h1>Workers</h1>
+{% if request.args.get("deleted") %}<p class="notice ok" role="status">Worker deleted. You can restore them from the <a href="{{ url_for('settings', _anchor='bin') }}">Bin in Settings</a> for 30 days.</p>{% endif %}
 {% if not total %}
 <div class="card"><p>No saved workers yet.</p><p><a class="btn primary" href="{{ url_for('upload') }}">Add the first worker</a></p></div>
 {% else %}

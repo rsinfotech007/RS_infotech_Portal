@@ -26,6 +26,10 @@ API, no cloud OCR, no outside network call.
   time, each with its own download button.
 - **Basic and HRA**: the salary figure includes HRA. The sheet's BASIC is up to 15,250 and the rest is HRA. ESI is still
   worked out on the salary figure as the input writes it, so the split changes no amount.
+- **Deleting a worker**: the button at the end of the worker's page moves them to the Bin (Settings), hidden
+  everywhere. They can be restored for 30 days; after that, at the company's next visit, their details, photo,
+  attendance and advances are removed for good. The Bin can also be emptied by hand. A removed worker's code is
+  never given to anyone else. Salary sheets made earlier keep the rows that came from the sheet or the records.
 - **Excel downloads**: every list (workers, attendance, a worker's month, advances, salary sheets, accuracy,
   word lists).
 - **Workers**: search, filters, Excel download, one-page PDF with Hindi labels. On a worker's page, change the remark

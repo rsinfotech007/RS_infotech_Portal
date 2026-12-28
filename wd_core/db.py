@@ -2,6 +2,7 @@
 company, our paying client). client_company_id is the id of one of that client's companies, kept by the portal
 (plain number: no table of ours holds them).
 Types are MariaDB-safe: every String has a length. Corrections never store personal values."""
+import json
 import sys
 import threading
 import weakref
@@ -152,6 +153,26 @@ class SalaryRun(Base):
     data = Column(LargeBinary(16_000_000), nullable=False)   # JSON rows
 
 
+class DeletedWorker(Base):
+    """A worker in the Bin: hidden everywhere, restorable, then removed for good (see purge_workers)."""
+    __tablename__ = PREFIX + "deleted_workers"
+    __table_args__ = OPTS
+    worker_id = Column(Integer, ForeignKey(PREFIX + "workers.id"), primary_key=True, autoincrement=False)
+    company_id = _company()
+    deleted_at = Column(DateTime, nullable=False)   # India time, like the attendance taps
+    deleted_by = Column(Integer)                    # portal user id
+
+
+class RetiredCode(Base):
+    """The code of a worker removed for good, so that it is never given to anyone else. Holds nothing personal."""
+    __tablename__ = PREFIX + "retired_codes"
+    __table_args__ = OPTS
+    id = _id()
+    company_id = _company()
+    prefix = Column(String(8), nullable=False)
+    seq = Column(Integer, nullable=False)
+
+
 _ready = weakref.WeakSet()
 _lock = threading.Lock()
 
@@ -227,7 +248,8 @@ def assign_codes(s, company_id, company_name):
             continue
         prefix = code_prefix(name)
         for _attempt in range(3):   # two saves at the same moment can pick the same number
-            last = s.query(func.max(WorkerCode.seq)).filter_by(company_id=company_id, prefix=prefix).scalar() or 0
+            last = max(s.query(func.max(table.seq)).filter_by(company_id=company_id, prefix=prefix).scalar() or 0
+                       for table in (WorkerCode, RetiredCode))
             s.add(WorkerCode(worker_id=worker_id, company_id=company_id, prefix=prefix, seq=last + 1))
             try:
                 s.commit()
@@ -238,10 +260,35 @@ def assign_codes(s, company_id, company_name):
                     break
 
 
-def worker_records(s, company_id, today, worker_id=None, company_name=None):
+def purge_workers(s, company_id, worker_ids):
+    """Remove these binned workers for good: every row about them, and their link from salary runs. Only workers
+    that are in this company's Bin are touched. One commit."""
+    ids = [i for i, in s.query(DeletedWorker.worker_id).filter(
+        DeletedWorker.company_id == company_id, DeletedWorker.worker_id.in_(list(worker_ids)))]
+    if not ids:
+        return
+    for c in s.query(WorkerCode).filter(WorkerCode.company_id == company_id, WorkerCode.worker_id.in_(ids)):
+        s.add(RetiredCode(company_id=company_id, prefix=c.prefix, seq=c.seq))
+    for table in (Document, FieldValue, Attendance, PaySetting, Advance, WorkerCode, DeletedWorker):
+        s.query(table).filter(table.company_id == company_id, table.worker_id.in_(ids)).delete(synchronize_session=False)
+    for run in s.query(SalaryRun).filter_by(company_id=company_id):
+        data = json.loads(run.data.decode("utf-8"))
+        linked = [r for r in data["rows"] if r.get("worker_id") in ids]
+        for r in linked:
+            r["worker_id"] = None
+        if linked:
+            run.data = json.dumps(data).encode("utf-8")
+    s.query(Worker).filter(Worker.company_id == company_id, Worker.id.in_(ids)).delete(synchronize_session=False)
+    s.commit()
+
+
+def worker_records(s, company_id, today, worker_id=None, company_name=None, deleted=False):
     """This company's workers, newest first: [{id, client_company_id, company, values, status}].
-    company_name: function id -> the name to show (the portal's list); a Remark past its end date reads Left."""
+    company_name: function id -> the name to show (the portal's list); a Remark past its end date reads Left.
+    Workers in the Bin are left out; deleted=True returns only those."""
+    binned = s.query(DeletedWorker.worker_id).filter(DeletedWorker.company_id == company_id)
     wq = s.query(Worker).filter_by(company_id=company_id)
+    wq = wq.filter(Worker.id.in_(binned) if deleted else Worker.id.notin_(binned))
     fq = s.query(FieldValue).filter_by(company_id=company_id)
     if worker_id is not None:
         wq, fq = wq.filter_by(id=worker_id), fq.filter_by(worker_id=worker_id)

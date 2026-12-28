@@ -81,4 +81,10 @@
   <a class="btn" href="{{ url_for('worker', worker_id=w.id, reveal=reveal or None) }}">Cancel</a></p>
 </form>
 {% endif %}
+{% if not editing %}
+<form class="card" method="post" action="{{ url_for('worker_delete', worker_id=w.id) }}">
+  <p class="hint">A deleted worker goes to the Bin in Settings. You can restore them for 30 days; after that they are removed for good.</p>
+  <p><button data-confirm="Delete {{ name }} ({{ w.code }})? You can restore them from the Bin in Settings for 30 days.">Delete worker</button></p>
+</form>
+{% endif %}
 {% endblock %}

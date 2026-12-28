@@ -11,7 +11,7 @@ import re
 import sys
 import tempfile
 import threading
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -37,6 +37,7 @@ TABS = [("upload", "Upload"), ("review", "Review"), ("workers", "Workers"), ("at
         ("salary", "Salary"), ("accuracy", "Accuracy"), ("settings", "Settings")]
 PAY_MODES = ["Cash", "Bank transfer", "PhonePe", "Google Pay", "Other UPI", "Cheque"]
 MAX_SHEET = 2 * 1024 * 1024
+BIN_DAYS = 30
 BUSY = "Another document is being read right now. Please try again in a minute. Nothing was lost."
 
 ocr_lock = threading.Lock()   # one OCR job at a time: the host shares 3 CPUs and 3 GB between all sites
@@ -69,6 +70,7 @@ def gate():
     g.cid, g.uid = user["company_id"], user["id"]
     if request.endpoint != "static":
         g.db = db.session(request.environ["portal.engine"])
+        purge_expired()
 
 
 @app.teardown_request
@@ -102,6 +104,15 @@ def _error(e):
 
 for _code in MESSAGES:
     app.register_error_handler(_code, _error)
+
+
+def purge_expired():
+    """The app may not run background jobs, so a worker past the 30 days goes at the company's next request."""
+    limit = A.now_ist() - timedelta(days=BIN_DAYS)
+    old = [i for i, in g.db.query(db.DeletedWorker.worker_id).filter(
+        db.DeletedWorker.company_id == g.cid, db.DeletedWorker.deleted_at <= limit)]
+    if old:
+        db.purge_workers(g.db, g.cid, old)
 
 
 # ---------- helpers ----------
@@ -313,11 +324,15 @@ def duplicate_of(aadhaar):
     number = V.aadhaar(aadhaar)[1] if aadhaar else ""
     if not number:
         return None
-    found = g.db.query(db.FieldValue.worker_id).filter_by(company_id=g.cid, field="aadhaar_no", value=aadhaar).first()
-    if not found:
-        return None
-    return {"worker": found[0], "number": aadhaar,
-            "code": db.worker_records(g.db, g.cid, today(), found[0])[0]["code"]}
+    found = [i for i, in g.db.query(db.FieldValue.worker_id).filter_by(company_id=g.cid, field="aadhaar_no",
+                                                                        value=aadhaar)]
+    for binned in (False, True):   # a saved worker first, then one waiting in the Bin
+        for worker_id in found:
+            records = db.worker_records(g.db, g.cid, today(), worker_id, deleted=binned)
+            if records:
+                return {"worker": worker_id, "number": aadhaar, "binned": binned,
+                        "code": records[0]["code"] + (" (in the Bin)" if binned else "")}
+    return None
 
 
 @app.get("/review")
@@ -655,10 +670,60 @@ def worker_edit(worker_id):
     return redirect(url_for("worker", worker_id=worker_id, saved=1), 303)
 
 
+def bin_rows():
+    """The workers in this company's Bin, newest deletion first."""
+    when = {d.worker_id: d.deleted_at for d in g.db.query(db.DeletedWorker).filter_by(company_id=g.cid)}
+    records = db.worker_records(g.db, g.cid, today(), company_name=company_name, deleted=True)
+    rows = [dict(r, deleted_at=when[r["id"]], days_left=BIN_DAYS - (today() - when[r["id"]].date()).days)
+            for r in records]
+    return sorted(rows, key=lambda r: r["deleted_at"], reverse=True)
+
+
 @app.get("/settings")
 def settings():
     own = own_words()
-    return render_template("settings.html", tab="settings", words=load_dictionaries(), own=own)
+    return render_template("settings.html", tab="settings", words=load_dictionaries(), own=own, binned=bin_rows(),
+                           bin_days=BIN_DAYS, done=request.args.get("done"))
+
+
+@app.get("/bin.xlsx")
+def bin_xlsx():
+    rows = [[r["code"], r["values"].get("name", ""), r["company"], r["deleted_at"].strftime("%d/%m/%Y"),
+             max(r["days_left"], 0)] for r in bin_rows()]
+    return excel("bin.xlsx", [("Bin", ["Code", "Name", "Company", "Deleted on", "Days left"], rows)])
+
+
+@app.post("/workers/<int:worker_id>/delete")
+def worker_delete(worker_id):
+    own_worker(worker_id)   # 404 for another company's worker and for one already in the Bin
+    g.db.add(db.DeletedWorker(worker_id=worker_id, company_id=g.cid, deleted_at=A.now_ist(), deleted_by=g.uid))
+    g.db.commit()
+    return redirect(url_for("workers", deleted=1), 303)
+
+
+def binned_worker(worker_id):
+    return g.db.query(db.DeletedWorker).filter_by(worker_id=worker_id, company_id=g.cid).first() or abort(404)
+
+
+@app.post("/bin/<int:worker_id>/restore")
+def bin_restore(worker_id):
+    g.db.delete(binned_worker(worker_id))
+    g.db.commit()
+    return redirect(url_for("settings", done="restored", _anchor="bin"), 303)
+
+
+@app.post("/bin/<int:worker_id>/delete")
+def bin_delete(worker_id):
+    binned_worker(worker_id)
+    db.purge_workers(g.db, g.cid, [worker_id])
+    return redirect(url_for("settings", done="removed", _anchor="bin"), 303)
+
+
+@app.post("/bin/empty")
+def bin_empty():
+    # only the workers that were on the page when the button was pressed
+    db.purge_workers(g.db, g.cid, [i for i in map(to_int, request.form.getlist("worker")) if i])
+    return redirect(url_for("settings", done="removed", _anchor="bin"), 303)
 
 
 @app.get("/settings.xlsx")
@@ -1163,6 +1228,10 @@ def run_rows(run):
             over.append(f"{row['name']} ({row['days']:g})")
         rows.append(row)
     notes = list(saved["problems"])
+    gone = {i for i, in g.db.query(db.DeletedWorker.worker_id).filter_by(company_id=g.cid)}
+    hidden = [r["name"] for r in saved["rows"] if r["worker_id"] in gone]
+    if hidden:
+        notes.append("In the Bin, so their saved details and app advances are left out: " + ", ".join(hidden) + ".")
     if over:
         notes.append(f"More days than the month's {days}: " + ", ".join(over) + ".")
     if negative:
@@ -1347,11 +1416,14 @@ def salary_match(run_id):
     run = own_run(run_id)
     saved = json.loads(run.data.decode("utf-8"))
     codes = {r["code"].upper(): r["id"] for r in run_people(run)}
+    gone = {i for i, in g.db.query(db.DeletedWorker.worker_id).filter_by(company_id=g.cid)}
     errors = []
     for n, row in enumerate(saved["rows"]):
         if f"code_{n}" not in request.form:
             continue
         code = request.form[f"code_{n}"].strip().upper()
+        if not code and row["worker_id"] in gone:
+            continue   # their box shows empty while they are in the Bin
         if code and code not in codes:
             errors.append(f"{row['name']}: there is no worker {code[:20]} to match.")
         else:

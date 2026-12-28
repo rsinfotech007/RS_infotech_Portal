@@ -259,7 +259,7 @@ def _columns(compliance):
     else:
         columns += [("adv", "ADV", "num"), ("int", "INT", "=IF({adv}>5000,({adv}-5000)*2%,0)"),
                     ("ded", "TOTAL DED.", "={esic}+{lwf}+{adv}+{int}")]
-    return columns + [("sign", "SIGN.", "text"), ("net", "NET AMT.", "=ROUND({gross}-{ded},0)")]
+    return columns + [("net", "NET AMT.", "=ROUND({gross}-{ded},0)"), ("sign", "SIGN.", "text")]
 
 
 def _values(row, number, days_in_month, compliance, doubled_ot):

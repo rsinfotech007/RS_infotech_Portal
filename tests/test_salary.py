@@ -149,7 +149,7 @@ def test_sheet_upload_gives_salary_and_compliance_files(engine, setup):
     assert sheet["A4"].value.endswith("NOVEMBER-26") and sheet["O4"].value == 30
     assert row["ESINumber"] == "0012345" and row["Account No"] == "000123456789" and row["ADV"] == 6000
     assert row["OT"] == 62 and row["OT AMT."] == "=ROUND(P6/2,0)" and row["GWR"] == "=ROUND(N6/$O$4/8*P6,0)"
-    assert row["NET AMT."] == "=ROUND(V6-AA6,0)" and list(row)[-1] == "NET AMT." and row["INT"] == "=IF(Y6>5000,(Y6-5000)*2%,0)"
+    assert row["NET AMT."] == "=ROUND(V6-AA6,0)" and list(row)[-2:] == ["NET AMT.", "SIGN."] and row["INT"] == "=IF(Y6>5000,(Y6-5000)*2%,0)"
     assert sheet["C7"].value == "=1+1" and sheet["C7"].data_type == "s"
     assert sheet["K8"].value == "=SUM(K6:K7)"
 
