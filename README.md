@@ -22,6 +22,10 @@ API, no cloud OCR, no outside network call.
   part above 5,000). The import counts days marked Working with both In and Out, takes hours above the usual hours
   as overtime and uses each worker's current salary. The compliance sheet has no advance or interest columns and, for an uploaded file, its OT column is half the file's OT (the company's OT figure is twice the hours worked); its pay
   is the same as the salary sheet.
+- **Checking before download**: the result page shows the salary sheet or the compliance sheet in full, one at a
+  time, each with its own download button.
+- **Basic and HRA**: the salary figure includes HRA. The sheet's BASIC is up to 15,250 and the rest is HRA. ESI is still
+  worked out on the salary figure as the input writes it, so the split changes no amount.
 - **Excel downloads**: every list (workers, attendance, a worker's month, advances, salary sheets, accuracy,
   word lists).
 - **Workers**: search, filters, Excel download, one-page PDF with Hindi labels. On a worker's page, change the remark

@@ -163,6 +163,18 @@ def _read_sheet(sheet, filename):
             "rows": rows, "problems": problems}
 
 
+BASIC_PAY = 15250   # the client's rule: the salary figure includes HRA; basic pay is this much, the rest is HRA
+MONEY = ("esic", "lwf", "int", "ded")   # shown with paise; net pay is whole rupees
+
+
+def split_basic(row):
+    """{"basic", "hra", "own_hra"} for the sheet, from the salary figure and any HRA the input gave separately."""
+    own = Decimal(str(row.get("hra", 0)))
+    total = Decimal(str(row["basic"])) + own
+    basic = min(total, Decimal(BASIC_PAY))
+    return {"basic": float(basic), "hra": float(total - basic), "own_hra": float(own)}
+
+
 # ---------- the sums, the same as the formulas written into the sheet ----------
 def pay(row, days_in_month, advance=0):
     d = Decimal(days_in_month)
@@ -171,15 +183,20 @@ def pay(row, days_in_month, advance=0):
     advance = Decimal(str(advance))
     total = basic + hra + conv
     out = {"total": total, "otamt": round_half_up(ot / 2)}
-    out["e_basic"], out["e_hra"], out["e_conv"] = (round_half_up(x * days / d) for x in (basic, hra, conv))
+    out["e_basic"], out["e_conv"] = (round_half_up(x * days / d) for x in (basic, conv))
+    # HRA is what is left of the earned salary, so splitting it off never moves a total by a rounded rupee
+    out["e_hra"] = round_half_up((basic + hra) * days / d) - out["e_basic"]
     out["gwr"] = round_half_up(total * ot / (d * 8))
     out["gross"] = out["e_basic"] + out["e_hra"] + out["e_conv"] + out["gwr"]
-    out["esic"] = out["e_basic"] * Decimal("0.0075") if basic <= 21000 else Decimal(0)
+    # ESI goes by the salary figure as the input writes it, before the split (not by HRA it listed separately)
+    figure = basic + hra - Decimal(str(row.get("own_hra", 0)))
+    out["wages"] = round_half_up(figure * days / d)
+    out["esic"] = out["wages"] * Decimal("0.0075") if figure <= 21000 else Decimal(0)
     out["lwf"] = Decimal(35) if out["gross"] > 15500 else out["gross"] * Decimal("0.002")
     out["adv"] = advance
     out["int"] = (advance - 5000) * Decimal("0.02") if advance > 5000 else Decimal(0)
     out["ded"] = out["esic"] + out["lwf"] + advance + out["int"]
-    out["net"] = out["gross"] - out["ded"]
+    out["net"] = round_half_up(out["gross"] - out["ded"])
     return out
 
 
@@ -231,18 +248,56 @@ def _columns(compliance):
                ("joining_date", "DOJ", "text"), ("mobile", "MOB", "text"), ("account_no", "Account No", "text"),
                ("ifsc", "IFSC Code", "text"), ("basic", "BASIC", "num"), ("hra", "HRA", "num"), ("conv", "CONV", "num"),
                ("total", "TOTAL", "={basic}+{hra}+{conv}"), ("days", "DAYS", "num")] + ot + [
-               ("e_basic", "BASIC", "=ROUND({basic}/$O$4*{days},0)"), ("e_hra", "HRA", "=ROUND({hra}/$O$4*{days},0)"),
+               ("e_basic", "BASIC", "=ROUND({basic}/$O$4*{days},0)"), ("e_hra", "HRA", "=ROUND(({basic}+{hra})/$O$4*{days},0)-{e_basic}"),
                ("e_conv", "Con", "=ROUND({conv}/$O$4*{days},0)"),
                # the compliance sheet has no full OT hours to work from, so its OT pay is written as a number
                ("gwr", "GWR", "num" if compliance else "=ROUND({total}/$O$4/8*{ot},0)"),
-               ("gross", "TOTAL", "=SUM({e_basic}:{gwr})"), ("esic", "ESIC", "=IF({basic}<=21000,{e_basic}*0.75%,0)"),
+               ("gross", "TOTAL", "=SUM({e_basic}:{gwr})"), ("esic", "ESIC", "=IF({basic}+{hra}<=21000,({e_basic}+{e_hra})*0.75%,0)"),
                ("lwf", "LWF", "=IF({gross}>15500,35,({gross}*0.2%))")]
     if compliance:
         columns += [("ded", "TOTAL DED.", "={esic}+{lwf}")]
     else:
         columns += [("adv", "ADV", "num"), ("int", "INT", "=IF({adv}>5000,({adv}-5000)*2%,0)"),
                     ("ded", "TOTAL DED.", "={esic}+{lwf}+{adv}+{int}")]
-    return columns + [("net", "NET AMT.", "={gross}-{ded}"), ("sign", "SIGN.", "text")]
+    return columns + [("sign", "SIGN.", "text"), ("net", "NET AMT.", "=ROUND({gross}-{ded},0)")]
+
+
+def _values(row, number, days_in_month, compliance, doubled_ot):
+    """{column key: what one worker's line holds}, worked out. The page shows these; the file writes formulas
+    where a column has one and these where it does not."""
+    values = dict(row, sno=number, hra=row.get("hra", 0), conv=row.get("conv", 0), sign=row.get("sign", ""))
+    sums = pay(row, days_in_month, row["advance"])
+    values.update(sums)
+    if compliance:
+        values.update(ded=sums["esic"] + sums["lwf"], ot=sums["otamt"] if doubled_ot else row["ot"])
+        values["net"] = round_half_up(sums["gross"] - values["ded"])
+    return values
+
+
+def _shown(key, value):
+    if isinstance(value, str):
+        return value
+    if key in MONEY:
+        return str(Decimal(str(value)).quantize(Decimal("0.01"), ROUND_HALF_UP))
+    number = float(value)
+    return str(int(number)) if number.is_integer() else f"{number:.2f}"
+
+
+def preview(days_in_month, rows, compliance=False, doubled_ot=True):
+    """The same sheet as salary_xlsx, as text for the page: {headings, rows, total, footer}."""
+    columns = _columns(compliance)
+    keys = [c[0] for c in columns]
+    lines = [_values(row, n, days_in_month, compliance, doubled_ot) for n, row in enumerate(rows, 1)]
+    summed = [k for k in keys[keys.index("basic"):] if k != "sign"]
+    sums = {k: sum(Decimal(str(v[k])) for v in lines) for k in summed}
+    total = [_shown(k, sums[k]) if k in sums else "TOTAL" if k == "name" else "" for k in keys]
+    wages = sum(v["wages"] for v in lines)
+    footer = [("ESI AMT", _shown("e_basic", wages)),
+              ("EMPLOYER ESI AMOUNT", _shown("esic", wages * Decimal("0.0325"))),
+              ("EMPLOYER LWF AMOUNT", str(round_half_up(sums["lwf"] * 2))),
+              ("SERVICE CHARGE", str(round_half_up(sums["gross"] * Decimal("0.06"))))]
+    return {"headings": [c[1] for c in columns], "total": total, "footer": footer,
+            "rows": [[_shown(k, v.get(k, "")) for k in keys] for v in lines]}
 
 
 def salary_xlsx(headings, days_in_month, rows, compliance=False, doubled_ot=True):
@@ -270,12 +325,11 @@ def salary_xlsx(headings, days_in_month, rows, compliance=False, doubled_ot=True
     first = 6
     for n, row in enumerate(rows):
         r = first + n
-        values = dict(row, sno=n + 1, hra=row.get("hra", 0), conv=row.get("conv", 0), sign=row.get("sign", ""),
-                      adv=row["advance"])
-        if compliance:
-            sums = pay(row, days_in_month)
-            values.update(ot=sums["otamt"] if doubled_ot else row["ot"], gwr=sums["gwr"])
+        values = _values(row, n + 1, days_in_month, compliance, doubled_ot)
         for c, (key, _heading, kind) in enumerate(columns, 1):
+            if key == "esic" and row.get("own_hra"):
+                kind = ("=IF({basic}+{hra}-OWN<=21000,ROUND(({basic}+{hra}-OWN)/$O$4*{days},0)*0.75%,0)"
+                        .replace("OWN", f"{row['own_hra']:g}"))
             if kind.startswith("="):
                 cell = _put(sheet, r, c, kind.format(**{k: f"{v}{r}" for k, v in letter.items()}), formula=True)
             else:
@@ -285,9 +339,9 @@ def salary_xlsx(headings, days_in_month, rows, compliance=False, doubled_ot=True
                     value = int(value) if value.is_integer() else value
                 cell = _put(sheet, r, c, value)
             cell.border = box
-            if key in ("e_basic", "e_hra", "e_conv", "gwr", "gross", "otamt"):
+            if key in ("e_basic", "e_hra", "e_conv", "gwr", "gross", "otamt", "net"):
                 cell.number_format = "0"
-            elif key in ("esic", "lwf", "int", "ded", "net"):
+            elif key in MONEY:
                 cell.number_format = "0.00"
     last, total_row = first + len(rows) - 1, first + len(rows)
     summed = [k for k, _h, _k in columns[[c[0] for c in columns].index("basic"):] if k != "sign"]
@@ -296,8 +350,10 @@ def salary_xlsx(headings, days_in_month, rows, compliance=False, doubled_ot=True
         cell = sheet[f"{letter[key]}{total_row}"]
         cell.value = f"=SUM({letter[key]}{first}:{letter[key]}{last})"
         cell.font, cell.border = Font(bold=True), box
-        cell.number_format = "0.00" if key in ("esic", "lwf", "int", "ded", "net") else "General"
-    footer = [("ESI AMT", f"={letter['e_basic']}{total_row}"),
+        cell.number_format = "0.00" if key in MONEY else "General"
+    # earned HRA that the input listed separately is not ESI wages
+    apart = sum(p["e_basic"] + p["e_hra"] - p["wages"] for p in (pay(r, days_in_month) for r in rows))
+    footer = [("ESI AMT", f"={letter['e_basic']}{total_row}+{letter['e_hra']}{total_row}" + (f"-{apart}" if apart else "")),
               ("EMPLOYER ESI AMOUNT", "={esi}*3.25%"),
               ("EMPLOYER LWF AMOUNT", f"=ROUND({letter['lwf']}{total_row}*2,0)"),
               ("SERVICE CHARGE", f"=ROUND({letter['gross']}{total_row}*6%,0)")]

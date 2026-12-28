@@ -1155,6 +1155,7 @@ def run_rows(run):
             elif record["id"] in drawn and drawn[record["id"]] != row["advance"]:
                 differ.append(f"{row['name']} (sheet {row['advance']:,.2f}, app {drawn[record['id']]:,.2f})")
             used.add(record["id"])
+        row.update(S.split_basic(row))
         row["sums"] = S.pay(row, days, row["advance"])
         if row["sums"]["net"] < 0:
             negative.append(row["name"])
@@ -1311,12 +1312,29 @@ def salary_from_records():
         "address": ""})
 
 
+def sheet_headings(run, saved):
+    """The lines above the table: firm, client, address and month."""
+    company = next((c for c in portal_companies() if c["id"] == run.client_company_id), {})
+    year, month = map(int, run.month.split("-"))
+    name = saved.get("client") or company.get("name", "")
+    address = saved.get("address") or ", ".join(
+        company.get(k, "") for k in ("address_line1", "address_line2", "city", "state") if company.get(k))
+    top = [name, ""] if saved.get("source") == "app" else [run.title or "", f"M/s {name}" if name else ""]
+    return name, [*top, address,
+                  f"SALARY SHEET FOR THE MONTH OF {calendar.month_name[month].upper()}-{year % 100:02d}"]
+
+
 def run_page(run, errors=(), status=200):
     rows, notes, people, saved = run_rows(run)
+    view, sheet = request.args.get("view"), None
+    if view in ("salary", "compliance"):
+        sheet = S.preview(month_range(run.month)[1].day, rows, compliance=view == "compliance",
+                          doubled_ot=saved.get("source") != "app")
+        sheet["above"] = sheet_headings(run, saved)[1]
     return render_template("run.html", tab="salary", run=run, rows=rows, notes=notes, people=people, data=saved,
-                           company=run_company(run, saved), month_label=month_label,
+                           company=run_company(run, saved), month_label=month_label, view=view, sheet=sheet,
                            unmatched=sum(1 for r in rows if not r["code"]), errors=errors,
-                           saved=request.args.get("saved")), status
+                           basic_pay=S.BASIC_PAY, saved=request.args.get("saved")), status
 
 
 @app.get("/salary/sheets/<int:run_id>")
@@ -1349,14 +1367,7 @@ def salary_match(run_id):
 def salary_download(run_id, kind):
     run = own_run(run_id)
     rows, _notes, _people, saved = run_rows(run)
-    company = next((c for c in portal_companies() if c["id"] == run.client_company_id), {})
-    year, month = map(int, run.month.split("-"))
-    name = saved.get("client") or company.get("name", "")
-    address = saved.get("address") or ", ".join(
-        company.get(k, "") for k in ("address_line1", "address_line2", "city", "state") if company.get(k))
-    top = [name, ""] if saved.get("source") == "app" else [run.title or "", f"M/s {name}" if name else ""]
-    headings = [*top, address,
-                f"SALARY SHEET FOR THE MONTH OF {calendar.month_name[month].upper()}-{year % 100:02d}"]
+    name, headings = sheet_headings(run, saved)
     data = S.salary_xlsx(headings, month_range(run.month)[1].day, rows, compliance=kind == "compliance",
                          doubled_ot=saved.get("source") != "app")   # attendance in the app records real hours
     return xlsx_file(f"{kind}-{name or 'sheet'}-{run.month}.xlsx", data)

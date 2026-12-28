@@ -45,11 +45,26 @@ def upload(c, data, name="ATT NOV -2026.xlsx", **extra):
     return c.post("/salary/sheets", data={"sheet": (io.BytesIO(data), name), **extra})
 
 
+def test_salary_above_15250_is_hra():
+    assert S.split_basic({"basic": 18500, "hra": 0}) == {"basic": 15250, "hra": 3250, "own_hra": 0}
+    assert S.split_basic({"basic": 15000}) == {"basic": 15000, "hra": 0, "own_hra": 0}
+    assert S.split_basic({"basic": 21000, "hra": 1000}) == {"basic": 15250, "hra": 6750, "own_hra": 1000}
+
+
+def test_splitting_off_hra_changes_no_amount():
+    for basic, hra, days in ((16800, 0, 28), (18500, 0, 17), (21000, 0, 29), (25000, 0, 13), (21000, 1000, 30)):
+        row = {"basic": basic, "hra": hra, "days": days, "ot": 41}
+        before = S.pay(dict(row, own_hra=hra), 30, 6000)          # ESI on the basic, as their sheet has it
+        after = S.pay(dict(row, **S.split_basic(row)), 30, 6000)
+        assert [after[k] for k in ("gross", "esic", "lwf", "ded", "net")] == \
+               [before[k] for k in ("gross", "esic", "lwf", "ded", "net")], basic
+
+
 def test_sums_match_the_formulas_of_the_clients_sheet():
     row = {"basic": 16800, "days": 28, "ot": 62}
     s = S.pay(row, 30, advance=6000)
     assert (s["e_basic"], s["gwr"], s["gross"], s["otamt"]) == (15680, 4340, 20020, 31)
-    assert (s["esic"], s["lwf"], s["int"], s["net"]) == (Decimal("117.6"), 35, 20, Decimal("13847.4"))
+    assert (s["esic"], s["lwf"], s["int"], s["net"]) == (Decimal("117.6"), 35, 20, 13847)
     assert S.pay({"basic": 22000, "days": 31, "ot": 69}, 31)["esic"] == 0      # above the ESI limit
     assert S.pay(dict(row, hra=3000, conv=600), 30)["total"] == 20400      # HRA and CONV count towards OT pay
     assert S.pay(row, 30)["int"] == 0 and S.round_half_up("34.5") == 35        # Excel's rounding, not Python's
@@ -119,8 +134,13 @@ def test_sheet_upload_gives_salary_and_compliance_files(engine, setup):
     assert r.status_code == 303
     run = r.headers["Location"]
     page = text(c.get(run))
-    assert "13,847.40" in page and "1 row is not matched" in page and "not a number" in page and "(40)" in page
-    assert "Download salary sheet" in page and "Download compliance sheet" in page
+    assert "13,847" in page and "1 row is not matched" in page and "not a number" in page and "(40)" in page
+    assert "Download salary sheet" not in page and "Download compliance sheet" not in page    # look first
+    for kind, other, mine in (("salary", "compliance", "<th>ADV</th>"), ("compliance", "salary", "<th>OT</th>")):
+        seen = text(c.get(f"{run}?view={kind}"))
+        assert f"Download {kind} sheet" in seen and f"Download {other} sheet" not in seen      # one at a time
+        assert mine in seen and seen.count('<table class="sheet">') == 1 and "1550" in seen    # HRA split
+        assert ("<th>ADV</th>" in seen) == (kind == "salary")
 
     sheet = load_workbook(io.BytesIO(c.get(run + "/salary.xlsx").data)).active
     head = [x.value for x in sheet[5]]
@@ -129,7 +149,7 @@ def test_sheet_upload_gives_salary_and_compliance_files(engine, setup):
     assert sheet["A4"].value.endswith("NOVEMBER-26") and sheet["O4"].value == 30
     assert row["ESINumber"] == "0012345" and row["Account No"] == "000123456789" and row["ADV"] == 6000
     assert row["OT"] == 62 and row["OT AMT."] == "=ROUND(P6/2,0)" and row["GWR"] == "=ROUND(N6/$O$4/8*P6,0)"
-    assert row["NET AMT."] == "=V6-AA6" and row["INT"] == "=IF(Y6>5000,(Y6-5000)*2%,0)"
+    assert row["NET AMT."] == "=ROUND(V6-AA6,0)" and list(row)[-1] == "NET AMT." and row["INT"] == "=IF(Y6>5000,(Y6-5000)*2%,0)"
     assert sheet["C7"].value == "=1+1" and sheet["C7"].data_type == "s"
     assert sheet["K8"].value == "=SUM(K6:K7)"
 

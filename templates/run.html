@@ -6,15 +6,32 @@
 <p>{{ rows|length }} {{ 'worker' if rows|length == 1 else 'workers' }}, made from {{ "the app's records" if data.source == "app" else "the uploaded sheet" }}. {% if data.has_adv %}Advances are the ones in the sheet's ADV column.{% else %}Advances recorded in the app for {{ month_label(run.adv_month) }} are deducted.{% endif %}</p>
 {% if saved %}<p class="notice ok" role="status">Saved.</p>{% endif %}
 {% for e in errors %}<p class="notice bad" role="alert">{{ e }}</p>{% endfor %}
-{% if unmatched %}<p class="notice bad">{{ unmatched }} {{ 'row is' if unmatched == 1 else 'rows are' }} not matched to a saved worker. For them, anything the sheet itself does not give stays blank{% if not data.has_adv %} and no advance is deducted{% endif %}. Type the worker's code in the table and press Save matches.</p>{% endif %}
+{% if unmatched %}<p class="notice bad">{{ unmatched }} {{ 'row is' if unmatched == 1 else 'rows are' }} not matched to a saved worker. For them, anything the sheet itself does not give stays blank{% if not data.has_adv %} and no advance is deducted{% endif %}. Open Match rows to saved workers below, type the worker's code and press Save matches.</p>{% endif %}
 {% for n in notes %}<p class="notice">{{ n }}</p>{% endfor %}
+<nav class="sub" id="sheet" aria-label="Sheets">
+  {% for key, label in [("salary", "Salary sheet"), ("compliance", "Compliance sheet")] %}
+  <a href="{{ url_for('salary_run', run_id=run.id, view=None if view == key else key, _anchor='sheet') }}" aria-expanded="{{ 'true' if view == key else 'false' }}"{% if view == key %} aria-current="true"{% endif %}>{{ label }}</a>
+  {% endfor %}
+</nav>
+{% if sheet %}
 <div class="card">
-  <p class="row">
-    <a class="btn primary" href="{{ url_for('salary_download', run_id=run.id, kind='salary') }}">Download salary sheet</a>
-    <a class="btn primary" href="{{ url_for('salary_download', run_id=run.id, kind='compliance') }}">Download compliance sheet</a>
-  </p>
-  <p class="hint">The compliance sheet leaves out the advance and interest columns{% if data.source != "app" %}, and its OT column is half the OT in your file: the hours actually worked{% endif %}. A download uses the advances and worker details as they are now, so keep the file you actually pay from.</p>
+  {% for line in sheet.above if line %}<p><strong>{{ line }}</strong></p>{% endfor %}
+  <p class="hint">Salary above ₹{{ "{:,}".format(basic_pay) }} is shown as HRA. ESI is still worked out on the whole salary figure, as before the split. {% if view == "compliance" %}This sheet leaves out the advance and interest columns{% if data.source != "app" %}, and its OT column is half the OT in your file: the hours actually worked{% endif %}. {% endif %}Check it, then download. A download uses the advances and worker details as they are now, so keep the file you actually pay from.</p>
+  <p><a class="btn primary" href="{{ url_for('salary_download', run_id=run.id, kind=view) }}">Download {{ view }} sheet</a></p>
 </div>
+<div class="tablewrap">
+<table class="sheet">
+  <thead><tr>{% for h in sheet.headings %}<th>{{ h }}</th>{% endfor %}</tr></thead>
+  <tbody>
+  {% for line in sheet.rows %}<tr>{% for v in line %}<td>{{ v }}</td>{% endfor %}</tr>{% endfor %}
+  <tr class="total">{% for v in sheet.total %}<td>{{ v }}</td>{% endfor %}</tr>
+  </tbody>
+</table>
+</div>
+<div class="card"><dl class="kv">{% for label, value in sheet.footer %}<div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>{% endfor %}</dl></div>
+{% endif %}
+<details{% if errors or saved %} open{% endif %}>
+<summary>Match rows to saved workers</summary>
 <datalist id="codes">{% for p in people %}<option value="{{ p.code }}">{{ p["values"].get("name") }} / {{ p["values"].get("father_husband_name") }}</option>{% endfor %}</datalist>
 <form method="post" action="{{ url_for('salary_match', run_id=run.id) }}">
 <div class="tablewrap">
@@ -30,7 +47,7 @@
     <td data-label="OT">{{ "%g" % r.ot }}</td>
     <td data-label="Total">{{ "{:,}".format(r.sums.gross) }}</td>
     <td data-label="Advance">{{ "{:,.2f}".format(r.advance) if r.advance else "-" }}</td>
-    <td data-label="Net">{{ "{:,.2f}".format(r.sums.net) }}</td>
+    <td data-label="Net">{{ "{:,}".format(r.sums.net) }}</td>
   </tr>
   {% endfor %}
   </tbody>
@@ -38,4 +55,5 @@
 </div>
 <p class="row"><button class="primary">Save matches</button></p>
 </form>
+</details>
 {% endblock %}

@@ -76,6 +76,8 @@ td input[list] { min-width: 8rem; }
 table.dense th, table.dense td { padding: .45rem .35rem; font-size: .85rem; }
 table.dense th { white-space: normal; vertical-align: bottom; }
 table.dense .btn { min-width: 44px; padding: 0 .5rem; }
+table.sheet th, table.sheet td { padding: .35rem .5rem; font-size: .85rem; white-space: nowrap; border-right: 1px solid var(--edge); }
+table.sheet tr.total td { font-weight: 700; border-top: 2px solid var(--accent); }
 .datefield { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .datefield input { flex: 1 1 11rem; min-width: 0; }
 
