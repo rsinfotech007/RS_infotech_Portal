@@ -20,7 +20,7 @@
 <form method="post" action="{{ url_for('invoice_add') }}" id="invoice">
   <input type="hidden" name="client_company_id" value="{{ company.id }}">
   <div class="card">
-    <p><strong>M/s {{ buyer.name }}</strong><br>{{ buyer.address or "No address saved in the portal" }}<br>GSTIN/UIN: {{ buyer.gstin or "-" }} &middot; State: {{ buyer.state or "-" }}</p>
+    <p><strong>M/s {{ buyer.name }}</strong><br><span class="address">{{ buyer.address or "No address saved in the portal" }}</span><br>GSTIN/UIN: {{ buyer.gstin or "-" }} &middot; State: {{ buyer.state or "-" }}</p>
     {% if not seller.address %}<p class="notice bad">Your own company's address has not arrived from the portal, so the top of the bill will show only the name.</p>{% endif %}
     <div class="grid">
       <div><label for="number">Bill number</label><input id="number" name="number" inputmode="numeric" required value="{{ form.number }}" placeholder="For example 292"></div>

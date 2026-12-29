@@ -85,6 +85,7 @@ table.sheet td.diff::after { content: " \2260"; }
 .billline .sno { font-weight: 700; padding-bottom: .7rem; }
 .billline .made { grid-column: 2 / 5; margin: .4rem 0 0; font-weight: 700; }
 .billline > button { grid-column: 5; justify-self: end; }
+.address { white-space: pre-line; }
 .totals { margin: 1rem 0; }
 .totals dd { font-size: 1.2rem; font-weight: 700; }
 @media (max-width: 700px) {

@@ -1481,7 +1481,9 @@ def seller():
 
 
 def address_of(company):
-    return ", ".join(company.get(k, "") for k in ("address_line1", "address_line2", "city") if company.get(k))
+    """As the portal keeps it: address line 1 on its own line, then line 2 (with the city) on the next."""
+    second = ", ".join(company[k] for k in ("address_line2", "city") if company.get(k))
+    return "\n".join(x for x in (company.get("address_line1"), second) if x)
 
 
 def buyer_of(company):

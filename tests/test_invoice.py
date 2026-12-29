@@ -125,3 +125,10 @@ def test_the_invoice_name_is_what_is_printed(engine, make_client, billing, monke
     seen = text(c.get(make(c, company).headers["Location"]))
     assert "Bill 291: Gold Components</h1>" in seen and "Unit 2" not in seen
     assert "Unit 2" not in cells(c.get("/invoices.xlsx"))
+
+
+def test_the_two_address_lines_stay_two_lines():
+    from worker_digitizer_app import address_of
+    assert address_of({"address_line1": "Plot 1", "address_line2": "Sector 2", "city": "Faridabad"}) == "Plot 1\nSector 2, Faridabad"
+    assert address_of({"address_line1": "Plot 1", "address_line2": "", "city": ""}) == "Plot 1"
+    assert address_of({}) == ""
