@@ -1485,8 +1485,22 @@ def address_of(company):
 
 
 def buyer_of(company):
-    return {"name": company["name"], "address": address_of(company), "gstin": company.get("gst_number", ""),
-            "state": company.get("state", "")}
+    """What is printed: the portal's invoice name when it has one (several units can share it), else the name."""
+    return {"name": company.get("invoice_name") or company["name"], "address": address_of(company),
+            "gstin": company.get("gst_number", ""), "state": company.get("state", "")}
+
+
+def bill_to_choices():
+    """[{id, label, ids}] for the invoice dropdown: units that would print exactly the same buyer are one entry.
+    Units whose address or GST number differ stay apart, told apart by their own name."""
+    groups = {}
+    for c in active_companies():
+        groups.setdefault(tuple(buyer_of(c).values()), []).append(c)
+    printed = [key[0] for key in groups]
+    out = [{"id": units[0]["id"], "ids": [u["id"] for u in units],
+            "label": key[0] if printed.count(key[0]) == 1 else f"{key[0]} ({units[0]['name']})"}
+           for key, units in groups.items()]
+    return sorted(out, key=lambda x: x["label"].casefold())
 
 
 def own_invoice(invoice_id):
@@ -1508,9 +1522,9 @@ def invoices_page(client=None, typed=None, errors=(), status=200):
     form = {"number": str(last + 1) if last else "", "dated": today().isoformat(), "month": months[1][0],
             "lines": [{}]}
     form.update(typed or {})
-    listed = [(inv, company_name(inv.client_company_id)) for inv in all_invoices()]
+    listed = [(inv, json.loads(inv.data.decode("utf-8"))["buyer"]["name"]) for inv in all_invoices()]   # as printed
     return render_template(
-        "invoices.html", tab="salary", ready=ours is not None, seller=head, companies=active_companies(),
+        "invoices.html", tab="salary", ready=ours is not None, seller=head, companies=bill_to_choices(),
         company=company, buyer=buyer_of(company) if company else None, months=months, form=form, errors=errors,
         kinds=I.KINDS, listed=listed, month_label=month_label, rupees=I.rupees, max_lines=MAX_LINES,
         removed=request.args.get("removed")), status

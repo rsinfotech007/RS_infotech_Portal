@@ -99,3 +99,29 @@ def test_the_shipped_billing_file_belongs_to_one_company_only():
     name = json.loads(next(folder.glob("*.json")).read_text(encoding="utf-8"))["company"]
     assert I.our_details(folder, 5, name.title())["company"] == name
     assert I.our_details(folder, 5, "Another Firm") is None and I.our_details(folder, 5, None) is None
+
+
+def test_units_of_one_firm_are_one_entry_and_print_its_invoice_name(engine, make_client, billing):
+    from conftest import PORTAL_COMPANIES
+    ids = [add_company(engine, name=f"Gold Components Unit {n}") for n in (1, 2, 3)]
+    for row in PORTAL_COMPANIES[1]:
+        row["invoice_name"] = "Gold Components"
+    c = client_for(make_client, 1)
+    page = text(c.get(f"/invoices?client={ids[2]}"))                   # any unit selects the one entry
+    assert page.count(">Gold Components</option>") == 1 and "Unit 1" not in page
+    assert f'<option value="{ids[0]}" selected>Gold Components</option>' in page
+    PORTAL_COMPANIES[1][2]["address_line1"] = "Another Road"           # a unit that would print differently
+    page = text(c.get("/invoices"))
+    assert "Gold Components (Gold Components Unit 1)" in page and "Gold Components (Gold Components Unit 3)" in page
+
+
+def test_the_invoice_name_is_what_is_printed(engine, make_client, billing, monkeypatch):
+    from conftest import PORTAL_COMPANIES
+    from wd_core import attendance as A
+    monkeypatch.setattr(A, "now_ist", lambda: __import__("datetime").datetime(2026, 11, 20, 10, 0))
+    company = add_company(engine, name="Gold Components Unit 2")
+    PORTAL_COMPANIES[1][0]["invoice_name"] = "Gold Components"
+    c = client_for(make_client, 1)
+    seen = text(c.get(make(c, company).headers["Location"]))
+    assert "Bill 291: Gold Components</h1>" in seen and "Unit 2" not in seen
+    assert "Unit 2" not in cells(c.get("/invoices.xlsx"))

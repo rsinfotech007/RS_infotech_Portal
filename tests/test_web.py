@@ -586,9 +586,9 @@ def test_settings_keeps_only_the_word_lists(make_client):
     assert "Designation" in page and "Companies" not in page and 'aria-current="page">Settings' in page
 
 
-def test_the_development_server_offers_three_sample_companies_one_inactive():
+def test_the_development_server_offers_sample_companies_one_inactive():
     import dev_server
-    assert len(dev_server.sub_companies(include_inactive=True)) == 3 and len(dev_server.sub_companies()) == 2
+    assert len(dev_server.sub_companies(include_inactive=True)) == 6 and len(dev_server.sub_companies()) == 5      # three of them are units of one firm
 
 
 def test_the_foreign_key_left_by_the_old_companies_feature_is_removed(engine):

@@ -14,7 +14,7 @@
 <form class="card" method="get" action="{{ url_for('invoices') }}">
   <label for="client">Bill to company</label>
   <select id="client" name="client" data-autosubmit><option value="">Choose the company</option>
-    {% for c in companies %}<option value="{{ c.id }}"{% if company and c.id == company.id %} selected{% endif %}>{{ c.name }}</option>{% endfor %}</select>
+    {% for c in companies %}<option value="{{ c.id }}"{% if company and company.id in c.ids %} selected{% endif %}>{{ c.label }}</option>{% endfor %}</select>
 </form>
 {% if company %}
 <form method="post" action="{{ url_for('invoice_add') }}" id="invoice">
