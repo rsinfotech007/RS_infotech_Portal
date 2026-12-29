@@ -18,6 +18,7 @@ INDIA_STATES = PLACES["india_states"] + PLACES["india_union_territories"]  # 28 
 # key, label, required, max length. This is also the order on the form.
 FIELDS = [
     ("name", "Company name", True, 80),
+    ("invoice_name", "Invoice name (legal name printed on bills)", False, 120),
     ("gst_number", "GST number", False, 20),
     ("address_line1", "Address line 1", True, 120),
     ("address_line2", "Address line 2", False, 120),
@@ -78,7 +79,7 @@ def validate(form):
 
 
 def as_dict(r):
-    return {"id": r.id, "name": r.name, "gst_number": r.gst_number, "address_line1": r.address_line1, "address_line2": r.address_line2,
+    return {"id": r.id, "name": r.name, "invoice_name": r.invoice_name, "gst_number": r.gst_number, "address_line1": r.address_line1, "address_line2": r.address_line2,
             "city": r.city, "state": r.state, "country": r.country, "contact_person": r.contact_person,
             "contact_phone": r.contact_phone, "email": r.email, "active": r.active}
 

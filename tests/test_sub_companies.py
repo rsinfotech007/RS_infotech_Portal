@@ -71,7 +71,7 @@ def test_an_app_only_ever_gets_its_own_clients_companies(env):
     assert [s["name"] for s in seen["all"]] == ["Alpha Customer"] and seen["cannot_pass_company"]
     c = env.client(); login(c, "bob"); c.get("/hello/")
     assert [s["name"] for s in seen["all"]] == ["Beta Customer"]
-    assert set(seen["all"][0]) == {"id", "name", "gst_number", "address_line1", "address_line2", "city", "state", "country",
+    assert set(seen["all"][0]) == {"id", "name", "invoice_name", "gst_number", "address_line1", "address_line2", "city", "state", "country",
                                    "contact_person", "contact_phone", "email", "active"}  # plain dicts, no database objects
     assert sc.for_company(None) == []  # a user without a company gets nothing
 
@@ -326,7 +326,7 @@ def test_excel_download_of_the_list(env):
     ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
     root = ET.fromstring(zipfile.ZipFile(io.BytesIO(r.get_data())).read("xl/worksheets/sheet1.xml"))
     rows = [["".join(t.itertext()) for t in row] for row in root.iter(ns + "row")]
-    assert rows[0][1:4] == ["Company name", "GST number", "Address line 1"] and [x[1] for x in rows[1:]] == ["Alpha Co", "Zeta Traders"] and rows[1][11] == "Active"
+    assert rows[0][1:4] == ["Company name", "Invoice name", "GST number"] and [x[1] for x in rows[1:]] == ["Alpha Co", "Zeta Traders"] and rows[1][12] == "Active"
 
 
 def test_migration_0006_for_mariadb_and_existing_data(tmp_path, monkeypatch):
@@ -379,3 +379,15 @@ def test_an_app_gets_only_its_own_clients_details(env):
     assert seen["own"] == {"name": "Client A", "gst_number": "06ABCDE1234F1Z5", "address_line1": "1 Main Road",
                            "address_line2": "", "city": "Faridabad", "state": "Haryana", "country": ""}
     assert sc.own_company(b.id)["name"] == "Client B" and sc.own_company(None) is None and sc.own_company(999999) is None
+
+
+def test_invoice_name_is_saved_exported_and_given_to_apps(env):
+    a = make_company("Client A")
+    adm = admin(env)
+    tick(adm, a)
+    add(adm, a, name="Gold Unit 1", invoice_name="  Gold   Components ")
+    add(adm, a, name="Gold Unit 2", invoice_name="Gold Components")
+    add(adm, a, name="Plain Co")
+    got = {s["name"]: s["invoice_name"] for s in sc.for_company(a.id)}
+    assert got == {"Gold Unit 1": "Gold Components", "Gold Unit 2": "Gold Components", "Plain Co": ""}
+    assert b"Invoice name" in adm.get(f"/admin/companies/{a.id}/others/new").data

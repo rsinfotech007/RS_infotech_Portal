@@ -76,6 +76,7 @@ class SubCompany(Base):
     company_id: Mapped[int] = mapped_column(ForeignKey("companies.id", ondelete="RESTRICT"), index=True)
     name: Mapped[str] = mapped_column(String(80))
     name_key: Mapped[str] = mapped_column(String(80))  # lower-cased name: one name once per client
+    invoice_name: Mapped[str] = mapped_column(String(120), default="", server_default="")  # printed on bills; several units may share it
     gst_number: Mapped[str] = mapped_column(String(20), default="")
     address_line1: Mapped[str] = mapped_column(String(120))
     address_line2: Mapped[str] = mapped_column(String(120), default="")

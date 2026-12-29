@@ -32,8 +32,9 @@ apps/<slug>/
 
 ## The client's other companies (`portal.sub_companies`)
 An admin can keep, for each client, a list of the companies that client deals with (its own customers, companies it supplies workers to, ...). Call `environ["portal.sub_companies"]()` when you need it, for example to fill a dropdown. It returns a list of plain dicts sorted by name:
-`{"id", "name", "gst_number", "address_line1", "address_line2", "city", "state", "country", "contact_person", "contact_phone", "email", "active"}`.
+`{"id", "name", "invoice_name", "gst_number", "address_line1", "address_line2", "city", "state", "country", "contact_person", "contact_phone", "email", "active"}`.
 * It returns `[]` when the client has not switched the list on, or the user has no company. It only ever returns the logged-in user's client: you cannot ask for another.
+* `invoice_name` is the legal name to print on a bill, `""` when it is the same as `name`. Several units of one firm may share it.
 * **The `id` is permanent.** Rows are never deleted or renumbered (an admin can only make one inactive). **Store the `id`, never the name**, and look the name up again whenever you display a record (names can be corrected later).
 * By default only **active** companies are returned: use that for dropdowns. Call `sub_companies(include_inactive=True)` when you **show old records**, so a record saved with a company that was later deactivated still shows its name.
 * **Check what the form sends.** Before saving, confirm the submitted id is in the *active* list (`any(s["id"] == submitted for s in sub_companies())`). Never trust the id from the form.

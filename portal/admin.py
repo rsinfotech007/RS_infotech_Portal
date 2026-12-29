@@ -311,10 +311,10 @@ def others_export(cid):
     c, _ = _other(cid)
     if (blocked := _need_list(c)):
         return blocked
-    return download("Other companies", ["S.No", "Company name", "GST number", "Address line 1", "Address line 2", "City", "State", "Country",
+    return download("Other companies", ["S.No", "Company name", "Invoice name", "GST number", "Address line 1", "Address line 2", "City", "State", "Country",
                                                     "Contact person", "Contact phone", "Email", "Status", "Date added"],
                     select(SubCompany).where(SubCompany.company_id == cid).order_by(SubCompany.name_key),
-                    lambda i, s: [i, s.name, s.gst_number, s.address_line1, s.address_line2, s.city, s.state, s.country, s.contact_person,
+                    lambda i, s: [i, s.name, s.invoice_name, s.gst_number, s.address_line1, s.address_line2, s.city, s.state, s.country, s.contact_person,
                                   s.contact_phone, s.email, "Active" if s.active else "Inactive", when(s.created_at)])
 
 
