@@ -17,9 +17,10 @@ from pathlib import Path
 
 from flask import Flask, Request, Response, abort, g, redirect, render_template, request, send_file, url_for
 from sqlalchemy import case, func
+from sqlalchemy.exc import IntegrityError
 
 from wd_core import attendance as A
-from wd_core import db, drafts, postprocess, salary as S
+from wd_core import db, drafts, invoice as I, postprocess, salary as S
 from wd_core import validators as V
 from wd_core.config import (EXTRA_WORDS, FIELD_BY_KEY, FIELDS, MANUAL_ONLY, MARITAL_OPTIONS, REMARKS, SLOTS,
                             load_dictionaries)
@@ -34,7 +35,7 @@ SLOT_LABELS = {"form": "BIO-DATA form (handwritten)", "aadhaar": "Aadhaar (front
                "bank": "Cheque or passbook", "photo": "Worker photo"}
 SOURCE_SLOT = {"aadhaar": "aadhaar", "aadhaar_back": "aadhaar", "pan": "pan", "cheque": "bank", "form": "form"}
 TABS = [("upload", "Upload"), ("review", "Review"), ("workers", "Workers"), ("attendance", "Attendance"),
-        ("salary", "Salary"), ("accuracy", "Accuracy"), ("settings", "Settings")]
+        ("salary", "Payments & Billing"), ("accuracy", "Accuracy"), ("settings", "Settings")]
 PAY_MODES = ["Cash", "Bank transfer", "PhonePe", "Google Pay", "Other UPI", "Cheque"]
 MAX_SHEET = 2 * 1024 * 1024
 BIN_DAYS = 30
@@ -53,7 +54,8 @@ class _Request(Request):
 app = Flask(__name__)
 app.request_class = _Request
 app.config.update(MAX_CONTENT_LENGTH=20 * 1024 * 1024, MAX_FORM_MEMORY_SIZE=4 * 1024 * 1024,   # row pictures
-                  TMP_DIR=Path(__file__).resolve().parent / "tmp" / "worker_digitizer")
+                  TMP_DIR=Path(__file__).resolve().parent / "tmp" / "worker_digitizer",
+                  BILLING_DIR=Path(__file__).resolve().parent / "billing_companies")
 application = app
 
 
@@ -1456,6 +1458,146 @@ def salary_download(run_id, kind):
     data = S.salary_xlsx(headings, month_range(run.month)[1].day, rows, compliance=kind == "compliance",
                          doubled_ot=saved.get("source") != "app")   # attendance in the app records real hours
     return xlsx_file(f"{kind}-{name or 'sheet'}-{run.month}.xlsx", data)
+
+
+# ---------- invoices ----------
+MAX_LINES = 10
+
+
+def seller():
+    """(what heads the bill, our fixed details) for this portal company; details is None when it has no billing file."""
+    fetch = request.environ.get("portal.company")
+    found = None
+    if fetch:
+        try:
+            found = fetch()
+        except Exception as e:
+            print(f"worker-digitizer: portal.company failed: {type(e).__name__}", file=sys.stderr)
+    found = found or {}
+    ours = I.our_details(app.config["BILLING_DIR"], g.cid, found.get("name"))
+    if ours is None:
+        return None, None
+    return {"name": found.get("name") or ours["company"], "address": address_of(found)}, ours
+
+
+def address_of(company):
+    return ", ".join(company.get(k, "") for k in ("address_line1", "address_line2", "city") if company.get(k))
+
+
+def buyer_of(company):
+    return {"name": company["name"], "address": address_of(company), "gstin": company.get("gst_number", ""),
+            "state": company.get("state", "")}
+
+
+def own_invoice(invoice_id):
+    return g.db.query(db.Invoice).filter_by(id=invoice_id, company_id=g.cid).first() or abort(404)
+
+
+def all_invoices(client=None):
+    q = g.db.query(db.Invoice).filter_by(company_id=g.cid)
+    if client:
+        q = q.filter_by(client_company_id=client)
+    return q.order_by(db.Invoice.number.desc()).all()
+
+
+def invoices_page(client=None, typed=None, errors=(), status=200):
+    head, ours = seller()
+    company = active_company(client) if client else None
+    months = month_choices()
+    last = g.db.query(func.max(db.Invoice.number)).filter_by(company_id=g.cid).scalar()
+    form = {"number": str(last + 1) if last else "", "dated": today().isoformat(), "month": months[1][0],
+            "lines": [{}]}
+    form.update(typed or {})
+    listed = [(inv, company_name(inv.client_company_id)) for inv in all_invoices()]
+    return render_template(
+        "invoices.html", tab="salary", ready=ours is not None, seller=head, companies=active_companies(),
+        company=company, buyer=buyer_of(company) if company else None, months=months, form=form, errors=errors,
+        kinds=I.KINDS, listed=listed, month_label=month_label, rupees=I.rupees, max_lines=MAX_LINES,
+        removed=request.args.get("removed")), status
+
+
+@app.get("/invoices")
+def invoices():
+    return invoices_page(request.args.get("client", type=int))
+
+
+@app.post("/invoices")
+def invoice_add():
+    head, ours = seller()
+    if ours is None:
+        abort(404)
+    f = request.form
+    company = active_company(to_int(f.get("client_company_id")))
+    columns = [f.getlist(k)[:MAX_LINES + 1] for k in ("kind", "quantity", "rate", "value")]
+    lines = [dict(zip(("kind", "quantity", "rate", "value"), row)) for row in zip(*columns)]
+    typed = {"number": f.get("number", "").strip()[:9], "dated": f.get("dated", ""), "month": f.get("month", ""),
+             "lines": lines or [{}]}
+    bill, errors = I.compute(lines)
+    if len(lines) > MAX_LINES:
+        errors = [f"A bill can have at most {MAX_LINES} lines."]
+    if company is None:
+        errors.insert(0, "Choose the company.")
+    number = int(typed["number"]) if re.fullmatch(r"\d{1,9}", typed["number"]) else 0
+    if not number:
+        errors.append("Enter the bill number.")
+    elif g.db.query(db.Invoice.id).filter_by(company_id=g.cid, number=number).first():
+        errors.append(f"Bill number {number} is already used.")
+    try:
+        dated = date.fromisoformat(typed["dated"])
+    except ValueError:
+        dated = None
+        errors.append("Enter the date of the bill.")
+    if typed["month"] not in [k for k, _ in month_choices()]:
+        errors.append("Choose the month the bill is for.")
+    if errors:
+        return invoices_page(company["id"] if company else None, typed, errors, 422)
+    year, month = map(int, typed["month"].split("-"))
+    data = dict(bill, number=number, date=dated.strftime("%d/%m/%Y"), month=f"{calendar.month_name[month]}-{year}",
+                seller=head, buyer=buyer_of(company), ours=ours)
+    inv = db.Invoice(company_id=g.cid, number=number, client_company_id=company["id"], dated=dated,
+                     month=typed["month"], total=bill["total"], created_by=g.uid,
+                     data=json.dumps(data).encode("utf-8"))
+    g.db.add(inv)
+    try:
+        g.db.commit()
+    except IntegrityError:   # two people used the same number at the same moment
+        g.db.rollback()
+        return invoices_page(company["id"], typed, [f"Bill number {number} is already used."], 422)
+    return redirect(url_for("invoice_view", invoice_id=inv.id, made=1), 303)
+
+
+@app.get("/invoices/<int:invoice_id>")
+def invoice_view(invoice_id):
+    inv = own_invoice(invoice_id)
+    return render_template("invoice.html", tab="salary", inv=inv, bill=json.loads(inv.data.decode("utf-8")),
+                           rupees=I.rupees, words=I.words, made=request.args.get("made"))
+
+
+@app.get("/invoices/<int:invoice_id>.pdf")
+def invoice_pdf(invoice_id):
+    inv = own_invoice(invoice_id)
+    data = I.build_pdf(json.loads(inv.data.decode("utf-8")))
+    how = "attachment" if request.args.get("download") else "inline"
+    return Response(data, mimetype="application/pdf",
+                    headers={"Content-Disposition": f"{how}; filename=bill-{inv.number}.pdf"})
+
+
+@app.post("/invoices/<int:invoice_id>/delete")
+def invoice_delete(invoice_id):
+    g.db.delete(own_invoice(invoice_id))
+    g.db.commit()
+    return redirect(url_for("invoices", removed=1), 303)
+
+
+@app.get("/invoices.xlsx")
+def invoices_xlsx():
+    rows = []
+    for inv in all_invoices():
+        bill = json.loads(inv.data.decode("utf-8"))
+        rows.append([inv.number, bill["date"], bill["buyer"]["name"], bill["month"], bill["subtotal"], bill["sgst"],
+                     bill["cgst"], bill["total"]])
+    return excel("invoices.xlsx", [("Invoices", ["Bill No", "Date", "Company", "Month", "Sub total", "SGST",
+                                                 "CGST", "Total"], rows)])
 
 
 # ---------- accuracy ----------

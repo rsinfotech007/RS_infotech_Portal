@@ -7,7 +7,7 @@ import sys
 import threading
 import weakref
 from datetime import datetime
-from sqlalchemy import (Boolean, Column, Date, DateTime, Float, ForeignKey, Integer, LargeBinary, Numeric, String,
+from sqlalchemy import (BigInteger, Boolean, Column, Date, DateTime, Float, ForeignKey, Integer, LargeBinary, Numeric, String,
                         Text, UniqueConstraint, func, inspect, text)
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, declarative_base
@@ -171,6 +171,23 @@ class RetiredCode(Base):
     company_id = _company()
     prefix = Column(String(8), nullable=False)
     seq = Column(Integer, nullable=False)
+
+
+class Invoice(Base):
+    """A bill made to one of the client's companies. data keeps everything printed on it, so a reprint is the same
+    bill even after the portal's details change."""
+    __tablename__ = PREFIX + "invoices"
+    __table_args__ = (UniqueConstraint("company_id", "number", name=PREFIX + "bill_no"), OPTS)
+    id = _id()
+    company_id = _company()
+    number = Column(Integer, nullable=False)
+    client_company_id = Column(Integer, nullable=False)
+    dated = Column(Date, nullable=False)
+    month = Column(String(7), nullable=False)
+    total = Column(BigInteger, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    created_by = Column(Integer)
+    data = Column(LargeBinary(16_000_000), nullable=False)
 
 
 _ready = weakref.WeakSet()

@@ -1,0 +1,18 @@
+{
+  "company": "KHUSHI ENTERPRISES",
+  "portal_company_id": null,
+
+  "esic_code": "13001044830001099",
+  "epf_code": "HR/FBD/2760993000",
+  "pan_no": "DJGPM2475F",
+  "gst_no": "06DJGPM2475F1Z6",
+
+  "bank": {
+    "bank_name": "",
+    "account_no": "",
+    "ifsc": "",
+    "account_type": ""
+  },
+
+  "payment_terms": "Bill may please be paid by 7th of each month."
+}

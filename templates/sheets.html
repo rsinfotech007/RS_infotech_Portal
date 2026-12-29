@@ -1,10 +1,11 @@
 {% extends "base.html" %}
 {% block title %}Salary sheets{% endblock %}
 {% block body %}
-<h1>Salary</h1>
+<h1>Payments &amp; Billing</h1>
 <nav class="sub" aria-label="Salary sections">
   <a href="{{ url_for('salary') }}">Advance payments</a>
   <a href="{{ url_for('salary_sheets') }}" aria-current="page">Salary sheets</a>
+  <a href="{{ url_for('invoices') }}">Invoices</a>
 </nav>
 <form class="card" method="post" action="{{ url_for('salary_upload') }}" enctype="multipart/form-data"
       data-wait="Reading the sheet.">

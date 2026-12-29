@@ -132,6 +132,52 @@
   document.addEventListener("focusout", hideTip);
   document.addEventListener("scroll", hideTip, true);
 
+  // Invoice: number the lines and show the amounts as they are typed (the server works them out again).
+  var invoice = document.getElementById("invoice");
+  if (invoice) {
+    var lines = document.getElementById("lines");
+    var num = function (text) { var n = String(text).replace(/,/g, "").trim(); return /^\d+(\.\d{1,2})?$/.test(n) ? Number(n) : null; };
+    var half = function (x) { return Math.floor(x + 0.5 + 1e-7); };
+    var rs = function (x) { return x.toLocaleString("en-IN"); };
+    var work = function () {
+      var rows = Array.prototype.slice.call(lines.querySelectorAll(".billline"));
+      var read = rows.map(function (row) {
+        var select = row.querySelector("select"), option = select.options[select.selectedIndex];
+        row.querySelector(".ask").textContent = option.dataset.ask || "Amount (Rs.)";
+        return { row: row, kind: select.value, value: num(row.querySelector("[name=value]").value) };
+      });
+      var base = 0, sub = 0;
+      read.forEach(function (l) { if ((l.kind === "wages" || l.kind === "bonus") && l.value !== null) base += half(l.value); });
+      read.forEach(function (l, i) {
+        var v = l.value, amount = null;
+        if (v !== null && l.kind) {
+          amount = l.kind === "service" ? half(base * v / 100) : l.kind === "esic" ? half(v * 3.25 / 100)
+            : l.kind === "lwf" ? half(v * 2) : half(v);
+          sub += amount;
+        }
+        l.row.querySelector(".sno").textContent = i + 1 + ".";
+        l.row.querySelector("output").textContent = amount === null ? "-" : "Rs. " + rs(amount);
+      });
+      var gst = half(sub * 9 / 100);
+      var sums = { sub: sub, sgst: gst, cgst: gst, total: sub + 2 * gst };
+      Object.keys(sums).forEach(function (k) { invoice.querySelector("[data-sum=" + k + "]").textContent = "Rs. " + rs(sums[k]); });
+      document.getElementById("add-line").hidden = rows.length >= Number(lines.dataset.max);
+    };
+    document.getElementById("add-line").addEventListener("click", function () {
+      lines.appendChild(document.getElementById("line-tpl").content.cloneNode(true));
+      work();
+      lines.lastElementChild.querySelector("select").focus();
+    });
+    lines.addEventListener("click", function (e) {
+      if (!e.target.matches("[data-remove]")) return;
+      if (lines.querySelectorAll(".billline").length > 1) e.target.closest(".billline").remove();
+      work();
+    });
+    lines.addEventListener("input", work);
+    lines.addEventListener("change", work);
+    work();
+  }
+
   // Advance form: the Today button.
   all("[data-fill]").forEach(function (b) {
     b.addEventListener("click", function () { document.getElementById(b.dataset.fill).value = b.dataset.value; });

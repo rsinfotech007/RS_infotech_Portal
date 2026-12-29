@@ -81,6 +81,17 @@ table.sheet tr.total td { font-weight: 700; border-top: 2px solid var(--accent);
 table.sheet td.diff { background: var(--tint); color: var(--dark); font-weight: 700; outline: 2px dashed var(--accent); outline-offset: -3px; cursor: help; }
 table.sheet td.diff::after { content: " \2260"; }
 .tip { position: fixed; z-index: 30; max-width: min(22rem, calc(100vw - 1rem)); white-space: pre-line; background: var(--card); color: var(--ink); border: 2px solid var(--accent); border-radius: 8px; box-shadow: 0 6px 20px rgba(0, 0, 0, .18); padding: .6rem .8rem; font-size: .9rem; pointer-events: none; }
+.billline { display: grid; grid-template-columns: 2rem minmax(14rem, 2.2fr) minmax(10rem, 1.4fr) minmax(5rem, .8fr) minmax(5rem, .8fr); gap: 0 .75rem; align-items: end; padding: .5rem 0 .75rem; border-bottom: 1px solid var(--edge); }
+.billline .sno { font-weight: 700; padding-bottom: .7rem; }
+.billline .made { grid-column: 2 / 5; margin: .4rem 0 0; font-weight: 700; }
+.billline > button { grid-column: 5; justify-self: end; }
+.totals { margin: 1rem 0; }
+.totals dd { font-size: 1.2rem; font-weight: 700; }
+@media (max-width: 700px) {
+  .billline { grid-template-columns: 2rem 1fr; }
+  .billline > label, .billline .made, .billline > button { grid-column: 2; justify-self: stretch; }
+  .billline .sno { grid-row: span 4; align-self: start; padding-top: 1rem; }
+}
 .datefield { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .datefield input { flex: 1 1 11rem; min-width: 0; }
 
@@ -136,7 +147,7 @@ dd { margin: 0; overflow-wrap: anywhere; }
   .card { padding: 1rem; }
   input:not([type=checkbox]):not([type=hidden]), select { font-size: 18px; }
   .tabs { position: fixed; top: auto; bottom: 0; left: 0; right: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: .35rem; padding: .4rem .4rem calc(.4rem + env(safe-area-inset-bottom)); border-bottom: 0; border-top: 1px solid var(--edge); }
-  .tabs a { padding: 0 .1rem; font-size: .85rem; }
+  .tabs a { padding: 0 .1rem; font-size: .85rem; text-align: center; line-height: 1.2; }
   /* record tables become one card per row */
   .tablewrap:has(table.cards) { max-height: none; background: none; border: 0; overflow: visible; }
   table.cards, table.cards tbody, table.cards tr, table.cards td { display: block; width: 100%; }

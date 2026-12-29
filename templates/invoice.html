@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block title %}Bill {{ bill.number }}{% endblock %}
+{% block body %}
+<p><a href="{{ url_for('invoices') }}">Back to invoices</a></p>
+<h1>Bill {{ bill.number }}: {{ bill.buyer.name }}</h1>
+{% if made %}<p class="notice ok" role="status">Invoice made. Check it, then download.</p>{% endif %}
+<p>Dated {{ bill.date }}, for {{ bill.month }}.</p>
+<p class="row"><a class="btn primary" href="{{ url_for('invoice_pdf', invoice_id=inv.id, download=1) }}">Download PDF</a>
+  <a class="btn" href="{{ url_for('invoice_pdf', invoice_id=inv.id) }}" target="_blank" rel="noopener">View PDF</a></p>
+<div class="tablewrap">
+<table class="sheet">
+  <thead><tr><th>S.No.</th><th>Description</th><th>Quantity</th><th>Rate</th><th>Amount (Rs.)</th></tr></thead>
+  <tbody>
+  {% for line in bill.lines %}<tr><td>{{ loop.index }}</td><td>{{ line.label }}</td><td>{{ line.quantity }}</td><td>{{ line.rate }}</td><td>{{ rupees(line.amount) }}</td></tr>{% endfor %}
+  <tr><td></td><td>Sub total</td><td></td><td></td><td>{{ rupees(bill.subtotal) }}</td></tr>
+  <tr><td></td><td>SGST @9%</td><td></td><td></td><td>{{ rupees(bill.sgst) }}</td></tr>
+  <tr><td></td><td>CGST @9%</td><td></td><td></td><td>{{ rupees(bill.cgst) }}</td></tr>
+  <tr class="total"><td></td><td>TOTAL</td><td></td><td></td><td>{{ rupees(bill.total) }}</td></tr>
+  </tbody>
+</table>
+</div>
+<p>Rupees {{ words(bill.total) }} Only.</p>
+<form method="post" action="{{ url_for('invoice_delete', invoice_id=inv.id) }}">
+  <p><button class="link" data-confirm="Delete bill {{ bill.number }}? This cannot be undone.">Delete this invoice</button></p>
+</form>
+{% endblock %}

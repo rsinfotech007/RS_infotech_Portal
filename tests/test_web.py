@@ -52,7 +52,7 @@ def urls(ids):
         for method in sorted(rule.methods - {"HEAD", "OPTIONS"}):
             actions = ["in", "out", "clear", "state", "shifts", "lastout"] if "action" in rule.arguments else [None]
             for action in actions:
-                values = {k: ids.get(k, 1) for k in rule.arguments if k in ids or k in ("advance_id", "run_id")}
+                values = {k: ids.get(k, 1) for k in rule.arguments if k in ids or k in ("advance_id", "run_id", "invoice_id")}
                 if "kind" in rule.arguments:
                     values["kind"] = "salary"
                 if action:

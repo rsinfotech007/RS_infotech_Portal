@@ -2,10 +2,11 @@
 {% from "_ui.html" import advance_table %}
 {% block title %}Advance payments{% endblock %}
 {% block body %}
-<h1>Salary</h1>
+<h1>Payments &amp; Billing</h1>
 <nav class="sub" aria-label="Salary sections">
   <a href="{{ url_for('salary') }}" aria-current="page">Advance payments</a>
   <a href="{{ url_for('salary_sheets') }}">Salary sheets</a>
+  <a href="{{ url_for('invoices') }}">Invoices</a>
 </nav>
 {% if saved %}<p class="notice ok" role="status">Advance recorded.</p>{% endif %}
 <form class="card" method="get" action="{{ url_for('salary') }}">

@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Invoices{% endblock %}
+{% block body %}
+<h1>Payments &amp; Billing</h1>
+<nav class="sub" aria-label="Payments and billing">
+  <a href="{{ url_for('salary') }}">Advance payments</a>
+  <a href="{{ url_for('salary_sheets') }}">Salary sheets</a>
+  <a href="{{ url_for('invoices') }}" aria-current="page">Invoices</a>
+</nav>
+{% if removed %}<p class="notice ok" role="status">Invoice deleted.</p>{% endif %}
+{% if not ready %}
+<p class="notice">Billing is not set up for your company yet. Please ask RS Infotech to add your company's billing details.</p>
+{% else %}
+<form class="card" method="get" action="{{ url_for('invoices') }}">
+  <label for="client">Bill to company</label>
+  <select id="client" name="client" data-autosubmit><option value="">Choose the company</option>
+    {% for c in companies %}<option value="{{ c.id }}"{% if company and c.id == company.id %} selected{% endif %}>{{ c.name }}</option>{% endfor %}</select>
+</form>
+{% if company %}
+<form method="post" action="{{ url_for('invoice_add') }}" id="invoice">
+  <input type="hidden" name="client_company_id" value="{{ company.id }}">
+  <div class="card">
+    <p><strong>M/s {{ buyer.name }}</strong><br>{{ buyer.address or "No address saved in the portal" }}<br>GSTIN/UIN: {{ buyer.gstin or "-" }} &middot; State: {{ buyer.state or "-" }}</p>
+    {% if not seller.address %}<p class="notice bad">Your own company's address has not arrived from the portal, so the top of the bill will show only the name.</p>{% endif %}
+    <div class="grid">
+      <div><label for="number">Bill number</label><input id="number" name="number" inputmode="numeric" required value="{{ form.number }}" placeholder="For example 292"></div>
+      <div><label for="dated">Date</label><input id="dated" type="date" name="dated" required value="{{ form.dated }}"></div>
+      <div><label for="month">Bill for the month of</label><select id="month" name="month">
+        {% for value, text in months %}<option value="{{ value }}"{% if value == form.month %} selected{% endif %}>{{ text }}</option>{% endfor %}</select></div>
+    </div>
+  </div>
+  <section><h2 class="head">Description</h2>
+  <div class="card">
+    {% for e in errors %}<p class="notice bad" role="alert">{{ e }}</p>{% endfor %}
+    {% macro line_row(line) %}
+    <div class="billline">
+      <span class="sno"></span>
+      <label>Particular<select name="kind"><option value="">Choose</option>
+        {% for key, k in kinds.items() %}<option value="{{ key }}" data-ask="{{ k[1] }}"{% if key == line.kind %} selected{% endif %}>{{ k[0] }}</option>{% endfor %}</select></label>
+      <label><span class="ask">Amount (Rs.)</span><input name="value" inputmode="decimal" autocomplete="off" value="{{ line.value }}"></label>
+      <label>Quantity<input name="quantity" autocomplete="off" maxlength="12" value="{{ line.quantity }}"></label>
+      <label>Rate<input name="rate" autocomplete="off" maxlength="14" value="{{ line.rate }}"></label>
+      <p class="made">Amount: <output>-</output></p>
+      <button type="button" class="link" data-remove>Remove</button>
+    </div>
+    {% endmacro %}
+    <div id="lines" data-max="{{ max_lines }}">{% for line in form.lines %}{{ line_row(line) }}{% endfor %}</div>
+    <template id="line-tpl">{{ line_row({}) }}</template>
+    <p><button type="button" id="add-line">Add particular</button></p>
+    <dl class="kv totals">
+      <div><dt>Sub total</dt><dd data-sum="sub">-</dd></div>
+      <div><dt>SGST 9%</dt><dd data-sum="sgst">-</dd></div>
+      <div><dt>CGST 9%</dt><dd data-sum="cgst">-</dd></div>
+      <div><dt>Total</dt><dd data-sum="total">-</dd></div>
+    </dl>
+    <p class="row"><button class="primary">Make the invoice</button></p>
+  </div></section>
+</form>
+{% endif %}
+{% endif %}
+{% if listed %}
+<section><h2 class="head">Invoices made</h2>
+<div class="card"><a class="btn" href="{{ url_for('invoices_xlsx') }}">Download Excel</a></div>
+<div class="tablewrap">
+<table class="cards">
+  <thead><tr><th>Bill No</th><th>Date</th><th>Company</th><th>Month</th><th>Total (Rs.)</th><th>Open</th></tr></thead>
+  <tbody>
+  {% for inv, name in listed %}
+  <tr><td data-label="Bill No">{{ inv.number }}</td><td data-label="Date">{{ inv.dated.strftime("%d/%m/%Y") }}</td>
+    <td data-label="Company">{{ name }}</td><td data-label="Month">{{ month_label(inv.month) }}</td>
+    <td data-label="Total">{{ rupees(inv.total) }}</td><td data-label="Open"><a href="{{ url_for('invoice_view', invoice_id=inv.id) }}">Open</a></td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div></section>
+{% endif %}
+{% endblock %}

@@ -1,6 +1,7 @@
 """DEVELOPMENT ONLY: run the app without the portal.  python dev_server.py  ->  http://127.0.0.1:8600/
 It plays the portal's part: a signed-in user, a SQLite engine and the table prefix. Never deploy it; there is
 no login. Environment: PORT, DEV_COMPANY_ID, DEV_USER_ID, DEV_DB_URL."""
+import json
 import os
 from pathlib import Path
 
@@ -29,6 +30,14 @@ def sub_companies(include_inactive=False):
     return [dict(c) for c in rows if include_inactive or c["active"]]
 
 
+def own_company():
+    """The portal's record of the signed-in client: the name of the first billing file, with a made-up address."""
+    files = sorted((Path(__file__).parent / "billing_companies").glob("*.json"))
+    name = json.loads(files[0].read_text(encoding="utf-8"))["company"] if files else "Sample Contractor"
+    return {"name": name, "gst_number": "", "address_line1": "Sample address (the portal's will show here)",
+            "address_line2": "", "city": "Faridabad", "state": "Haryana", "country": "India"}
+
+
 (Path(__file__).parent / "tmp").mkdir(exist_ok=True)
 engine = create_engine(os.environ.get("DEV_DB_URL", f"sqlite:///{Path(__file__).parent / 'tmp' / 'dev.db'}"))
 
@@ -45,9 +54,10 @@ def portal(environ, start_response):
         "SCRIPT_NAME": MOUNT, "PATH_INFO": path[len(MOUNT):] or "/",
         "portal.user": {"id": int(os.environ.get("DEV_USER_ID", 1)), "username": "developer",
                         "company_id": int(os.environ.get("DEV_COMPANY_ID", 1)), "role": "user"},
-        "portal.engine": engine, "portal.db_prefix": PREFIX, "portal.sub_companies": sub_companies})
+        "portal.engine": engine, "portal.db_prefix": PREFIX, "portal.sub_companies": sub_companies,
+        "portal.company": own_company})
     return application(environ, start_response)
 
 
 if __name__ == "__main__":
-    run_simple("127.0.0.1", int(os.environ.get("PORT", 8600)), portal, threaded=True)
+    run_simple(os.environ.get("HOST", "127.0.0.1"), int(os.environ.get("PORT", 8600)), portal, threaded=True)
