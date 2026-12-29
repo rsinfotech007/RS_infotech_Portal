@@ -93,6 +93,7 @@ class Gateway:
         env["portal.engine"] = db.engine
         company_id = identity["company_id"]  # fixed here: the app can never ask for another company's list
         env["portal.sub_companies"] = lambda include_inactive=False: sub_companies.for_company(company_id, include_inactive)
+        env["portal.company"] = lambda: sub_companies.own_company(company_id)
         env["portal.db_prefix"] = prefix + "_"
         env["HTTP_COOKIE"] = "; ".join(p for p in env.get("HTTP_COOKIE", "").split("; ") if not p.startswith(("rs_session=", "rs_admin=", "rs_csrf=", "rs_flash=")))
         try:

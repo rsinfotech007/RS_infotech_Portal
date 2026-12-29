@@ -83,6 +83,16 @@ def as_dict(r):
             "contact_phone": r.contact_phone, "email": r.email, "active": r.active}
 
 
+def own_company(company_id):
+    """What an app gets about ITS user's own client company, for example to head a bill: a plain dict, or None."""
+    if company_id is None:
+        return None
+    with _Session(db.engine) as s:
+        c = s.get(Company, company_id)
+        return c and {"name": c.name, "gst_number": c.gst_number, "address_line1": c.address1,
+                      "address_line2": c.address2, "city": c.city, "state": c.state, "country": c.country}
+
+
 def for_company(company_id, include_inactive=False):
     """What an app gets: plain dicts for ITS user's company only, sorted by name. One indexed SELECT.
     A short session of its own, closed before returning, so no connection is held while the app runs."""

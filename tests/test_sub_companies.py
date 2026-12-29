@@ -361,3 +361,21 @@ def test_requirements_pin_python_stdnum_and_keep_the_old_pins():
     for pin in ("Flask>=3.0,<4", "SQLAlchemy>=2.0,<3", "alembic>=1.13,<2", "PyMySQL>=1.1,<2", "argon2-cffi>=23.1", "cryptography>=42", "pyotp>=2.9"):
         assert pin in lines
     assert any(l.startswith("python-stdnum") for l in lines)
+
+
+def test_an_app_gets_only_its_own_clients_details(env):
+    a, b = make_company("Client A"), make_company("Client B")
+    a.gst_number, a.address1, a.city, a.state = "06ABCDE1234F1Z5", "1 Main Road", "Faridabad", "Haryana"
+    Session.commit()
+    make_user("ann", company=a)
+    seen = {}
+
+    def app(environ, start_response):
+        seen["own"] = environ["portal.company"]()
+        start_response("200 OK", [("Content-Type", "text/plain")])
+        return [b"ok"]
+    env.gw._cache["hello"] = (app, time.time())
+    c = env.client(); login(c, "ann"); c.get("/hello/")
+    assert seen["own"] == {"name": "Client A", "gst_number": "06ABCDE1234F1Z5", "address_line1": "1 Main Road",
+                           "address_line2": "", "city": "Faridabad", "state": "Haryana", "country": ""}
+    assert sc.own_company(b.id)["name"] == "Client B" and sc.own_company(None) is None and sc.own_company(999999) is None
