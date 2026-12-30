@@ -1,0 +1,1 @@
+# only the portal's own packages (Flask) are needed

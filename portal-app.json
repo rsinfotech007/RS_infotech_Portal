@@ -1,0 +1,2 @@
+{"name": "Invoice Correction", "slug": "invoice-correction", "entry": "invoice_correction_app:application",
+ "requirements": "requirements.txt", "db_prefix": "invoice_correction_"}
