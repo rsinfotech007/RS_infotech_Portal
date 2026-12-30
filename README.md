@@ -1,7 +1,9 @@
 # Invoice Correction (portal app)
 
-Upload a tax invoice PDF. The app removes the `L_IC_1` line from the totals, recalculates **Total gross amount**, rewrites the
-**Amount in words**, and downloads the corrected PDF. Everything else stays exactly as printed. Nothing is stored.
+**Open files** or **Open folder**: every PDF is corrected in turn (the `L_IC_1` line is removed, **Total gross amount** and the
+**Amount in words** are rewritten) and listed with View and Download. **Select / Select all** then **Download** gives a zip holding
+one folder, `<folder>-corrected`, with the files under their original names and in the same order (by name, subfolders kept).
+The browser does the batch and builds the zip; nothing is stored on the server. Keep the tab open until it finishes.
 
 * Works with IGST, or CGST + SGST, or any other rows between *Net value of goods* and *Total gross amount*.
 * The rows below the removed line move up one row, so no blank gap is left.

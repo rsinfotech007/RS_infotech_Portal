@@ -165,7 +165,7 @@ def client():
 
 def upload(client, data=IGST, name="TAX02013.pdf", token=None):
     page = client.get("/").get_data(as_text=True)
-    token = token or re.search(r'name="token" value="(\w+)"', page).group(1)
+    token = token or re.search(r'data-token="(\w+)"', page).group(1)
     return client.post("/", data={"token": token, "invoice": (io.BytesIO(data), name)})
 
 
@@ -184,7 +184,7 @@ def test_csrf_login_and_prefix(client):
     assert upload(client, token="0" * 32).status_code == 400
     assert app.test_client().get("/").status_code == 500  # no portal.user
     page = client.get("/", environ_overrides={"SCRIPT_NAME": "/invoice-correction"}).get_data(as_text=True)
-    assert 'action="/invoice-correction/"' in page and 'href="/apps"' in page
+    assert 'data-url="/invoice-correction/"' in page and 'src="/invoice-correction/invoice_correction.js"' in page and 'href="/apps"' in page
 
 
 def test_too_big(client):
@@ -197,3 +197,11 @@ def test_download_works_on_a_server_that_sends_files_from_disk(client):
         return iter(lambda: f.read(block), b"")
     client.environ_base["wsgi.file_wrapper"] = from_disk
     assert upload(client, name='a "b".pdf').get_data().startswith(b"%PDF")
+
+
+def test_page_has_the_two_openers_and_the_script(client):
+    page = client.get("/").get_data(as_text=True)
+    assert ">Open files</button>" in page and ">Open folder</button>" in page and "webkitdirectory" in page
+    assert "ultiple files" not in page and "Correct and download" not in page
+    r = client.get("/invoice_correction.js")
+    assert r.status_code == 200 and r.mimetype == "text/javascript"
