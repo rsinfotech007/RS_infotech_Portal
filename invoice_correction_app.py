@@ -1,11 +1,11 @@
 """Invoice Correction: upload a tax invoice PDF, get it back without the L_IC line. Nothing is stored.
 
 A portal app (see the portal's docs/APP_CONTRACT.md): no login of its own, works under /invoice-correction."""
-import io
 import os
 import secrets
 
-from flask import Flask, abort, make_response, render_template_string, request, send_file
+from flask import Flask, Response, abort, make_response, render_template_string, request
+from werkzeug.utils import secure_filename
 
 from invoice_correction_pdf import Refuse, correct
 
@@ -52,8 +52,9 @@ def home():
         fixed, _ = correct(upload.read())
     except Refuse as why:
         return page(str(why), 422)
-    name = os.path.splitext(os.path.basename(upload.filename))[0] + "-corrected.pdf"
-    return send_file(io.BytesIO(fixed), mimetype="application/pdf", as_attachment=True, download_name=name)
+    name = (os.path.splitext(secure_filename(upload.filename))[0] or "invoice") + "-corrected.pdf"
+    # plain bytes, not send_file: the host's web server crashes (500) when asked to send an in-memory "file"
+    return Response(fixed, mimetype="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
 @app.errorhandler(413)

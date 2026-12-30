@@ -189,3 +189,11 @@ def test_csrf_login_and_prefix(client):
 
 def test_too_big(client):
     assert upload(client, b"%PDF-" + b"0" * (6 * 1024 * 1024)).status_code == 413
+
+
+def test_download_works_on_a_server_that_sends_files_from_disk(client):
+    def from_disk(f, block=8192):  # such a server's wsgi.file_wrapper needs a real file
+        f.fileno()
+        return iter(lambda: f.read(block), b"")
+    client.environ_base["wsgi.file_wrapper"] = from_disk
+    assert upload(client, name='a "b".pdf').get_data().startswith(b"%PDF")
