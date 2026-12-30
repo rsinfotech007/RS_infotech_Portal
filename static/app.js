@@ -144,6 +144,7 @@
       var read = rows.map(function (row) {
         var select = row.querySelector("select"), option = select.options[select.selectedIndex];
         row.querySelector(".ask").textContent = option.dataset.ask || "Amount (Rs.)";
+        row.querySelector(".itemname").hidden = select.value !== "other";
         return { row: row, kind: select.value, value: num(row.querySelector("[name=value]").value) };
       });
       var base = 0, sub = 0;

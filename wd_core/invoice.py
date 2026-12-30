@@ -11,7 +11,8 @@ KINDS = {"wages": ("Wages for Supply of Labour Contract Works", "Amount (Rs.)"),
          "bonus": ("Bonus", "Amount (Rs.)"),
          "service": ("Service Charge", "Percentage (%)"),
          "esic": ("ESIC", "Figure to take 3.25% of (Rs.)"),
-         "lwf": ("LWF", "LWF figure, billed twice (Rs.)")}
+         "lwf": ("LWF", "LWF figure, billed twice (Rs.)"),
+         "other": ("Other", "Amount (Rs.)")}   # anything not listed: the person names it
 ONCE = ("service", "esic", "lwf")
 ESIC_RATE, GST_RATE = Decimal("3.25"), Decimal("9")
 
@@ -56,8 +57,14 @@ def words(n):
             return words(n // size) + " " + name + (" " + words(n % size) if n % size else "")
 
 
+def bill_code(prefix, number, dated):
+    """'KE', 292, 2026-12-30 -> 'KE/2627/0292'. The financial year starts in April."""
+    start = dated.year if dated.month >= 4 else dated.year - 1
+    return f"{prefix}/{start % 100:02d}{(start + 1) % 100:02d}/{number:04d}"
+
+
 def compute(typed):
-    """typed: [{kind, quantity, rate, value}] in bill order -> (bill, errors). Service charge is a percentage of
+    """typed: [{kind, name, quantity, rate, value}] in bill order -> (bill, errors). Service charge is a percentage of
     the wages plus the bonus on this bill, wherever those lines sit."""
     errors, values = [], []
     seen = set()
@@ -69,6 +76,8 @@ def compute(typed):
             errors.append(f"Line {number} ({KINDS[kind][0]}): enter a number.")
         elif kind == "service" and value > 100:
             errors.append(f"Line {number}: the percentage cannot be above 100.")
+        elif kind == "other" and not str(line.get("name") or "").strip():
+            errors.append(f"Line {number}: name the item.")
         elif kind in ONCE and kind in seen:
             errors.append(f"Line {number}: {KINDS[kind][0]} is already on the bill.")
         seen.add(kind)
@@ -86,6 +95,8 @@ def compute(typed):
         label = KINDS[kind][0]
         if kind in ("wages", "bonus"):
             amount = whole(value)
+        elif kind == "other":
+            label, amount = " ".join(str(line["name"]).split())[:60], whole(value)
         elif kind == "service":
             label, amount = f"Service Charge @{plain(value)}%", whole(base * value / 100)
         elif kind == "esic":
@@ -139,10 +150,10 @@ def build_pdf(bill):
     put(X, 10, W, "TAX INVOICE", 14, True, "C", (138, 40, 50), 7)
     top, left, right = 20, X + 2, X + 106
     y = put(left, top + 2, 100, bill["seller"]["name"], 15, True, h=7)
-    left_end = put(left, y, 100, bill["seller"]["address"] or " ", colour=grey)
+    left_end = put(left, y, 100, bill["seller"]["address"] or " ", )
     left_end = put(left, left_end, 100, f"GSTIN/UIN: {ours.get('gst_no', '')}")
-    put(right, top + 2, 40, f"Bill No: {bill['number']}", 11, True)
-    put(right + 38, top + 2, 40, f"Dated: {bill['date']}", 11, True, "R")
+    put(right, top + 2, 46, f"Bill No: {bill.get('code') or bill['number']}", 10, True)
+    put(right + 44, top + 2, 34, f"Dated: {bill['date']}", 10, True, "R")
     y = top + 11
     for label, key in (("E.S.I.C. Code No.", "esic_code"), ("E.P.F. Code No.", "epf_code"), ("PAN No.", "pan_no"),
                        ("GST No.", "gst_no")):
@@ -160,7 +171,9 @@ def build_pdf(bill):
     y = put(left, y, 180, f"GSTIN/UIN: {buyer['gstin'] or '-'}     State: {buyer['state'] or '-'}")
     pdf.rect(X, split, W, y + 2 - split)
 
-    y = put(left, y + 4, 180, f"Bill for the month of {bill['month']}", 10.5, True, h=6)
+    # the month sits in a row of its own, closed at both sides, so the frame runs unbroken into the table
+    month_top = y + 2
+    y = put(left, month_top + 1.5, 180, f"Bill for the month of {bill['month']}", 10.5, True, h=6)
     c1, c3, c4, c2 = X + 14, X + W - 80, X + W - 60, X + W - 36
 
     def heading(head):
@@ -172,6 +185,8 @@ def build_pdf(bill):
         return head + 11
 
     head = y + 1.5
+    pdf.line(X, month_top, X, head)
+    pdf.line(X + W, month_top, X + W, head)
     y = heading(head)
     for number, line in enumerate(bill["lines"], 1):
         put(X, y, 14, number, 10, align="C", h=6)
@@ -215,6 +230,9 @@ def build_pdf(bill):
     if have:
         pdf.line(X + 104, y, X + 104, end2)
 
+    if end2 > 250:   # a very long bill: the signatures move to a second page
+        pdf.add_page()
+        end2 = 12
     put(left, end2 + 1.5, 100, "Declaration", 9.5, True)
     put(left, end2 + 6.5, 96, "We declare that this invoice shows the actual price of the services described and "
                               "that all particulars are true and correct.", 8.5)

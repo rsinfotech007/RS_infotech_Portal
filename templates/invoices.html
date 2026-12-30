@@ -23,7 +23,7 @@
     <p><strong>M/s {{ buyer.name }}</strong><br><span class="address">{{ buyer.address or "No address saved in the portal" }}</span><br>GSTIN/UIN: {{ buyer.gstin or "-" }} &middot; State: {{ buyer.state or "-" }}</p>
     {% if not seller.address %}<p class="notice bad">Your own company's address has not arrived from the portal, so the top of the bill will show only the name.</p>{% endif %}
     <div class="grid">
-      <div><label for="number">Bill number</label><input id="number" name="number" inputmode="numeric" required value="{{ form.number }}" placeholder="For example 292"></div>
+      <div><label for="number">Bill number</label><input id="number" name="number" inputmode="numeric" required value="{{ form.number }}" placeholder="For example 292">{% if code_example %}<p class="hint">Printed as {{ code_example }}, with the year taken from the date.</p>{% endif %}</div>
       <div><label for="dated">Date</label><input id="dated" type="date" name="dated" required value="{{ form.dated }}"></div>
       <div><label for="month">Bill for the month of</label><select id="month" name="month">
         {% for value, text in months %}<option value="{{ value }}"{% if value == form.month %} selected{% endif %}>{{ text }}</option>{% endfor %}</select></div>
@@ -40,6 +40,7 @@
       <label><span class="ask">Amount (Rs.)</span><input name="value" inputmode="decimal" autocomplete="off" value="{{ line.value }}"></label>
       <label>Quantity<input name="quantity" autocomplete="off" maxlength="12" value="{{ line.quantity }}"></label>
       <label>Rate<input name="rate" autocomplete="off" maxlength="14" value="{{ line.rate }}"></label>
+      <label class="itemname"{% if line.kind != "other" %} hidden{% endif %}>Name of the item<input name="name" autocomplete="off" maxlength="60" value="{{ line.name }}"></label>
       <p class="made">Amount: <output>-</output></p>
       <button type="button" class="link" data-remove>Remove</button>
     </div>
@@ -65,9 +66,9 @@
 <table class="cards">
   <thead><tr><th>Bill No</th><th>Date</th><th>Company</th><th>Month</th><th>Total (Rs.)</th><th>Open</th></tr></thead>
   <tbody>
-  {% for inv, name in listed %}
-  <tr><td data-label="Bill No">{{ inv.number }}</td><td data-label="Date">{{ inv.dated.strftime("%d/%m/%Y") }}</td>
-    <td data-label="Company">{{ name }}</td><td data-label="Month">{{ month_label(inv.month) }}</td>
+  {% for inv, bill in listed %}
+  <tr><td data-label="Bill No">{{ bill.code or inv.number }}</td><td data-label="Date">{{ inv.dated.strftime("%d/%m/%Y") }}</td>
+    <td data-label="Company">{{ bill.buyer.name }}</td><td data-label="Month">{{ month_label(inv.month) }}</td>
     <td data-label="Total">{{ rupees(inv.total) }}</td><td data-label="Open"><a href="{{ url_for('invoice_view', invoice_id=inv.id) }}">Open</a></td></tr>
   {% endfor %}
   </tbody>

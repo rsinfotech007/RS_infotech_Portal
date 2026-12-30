@@ -36,7 +36,7 @@ API, no cloud OCR, no outside network call.
   attendance and advances are removed for good. The Bin can also be emptied by hand. A removed worker's code is
   never given to anyone else. Salary sheets made earlier keep the rows that came from the sheet or the records.
 - **Invoices** (Payments & Billing): choose the client company, then add particulars (wages, bonus, service
-  charge, ESIC, LWF). Service charge, ESIC, LWF, SGST and CGST are worked out; the bill is a PDF. A company's invoice name (set in the
+  charge, ESIC, LWF, or Other with its own name). Bills are numbered like KE/2627/0292. Service charge, ESIC, LWF, SGST and CGST are worked out; the bill is a PDF. A company's invoice name (set in the
   portal) is printed instead of its list name, and units that would print the same buyer are one entry. The seller's
   name and address come from the portal (`environ["portal.company"]`); fixed details are in `billing_companies/`.
 - **Excel downloads**: every list (workers, attendance, a worker's month, advances, salary sheets, accuracy,

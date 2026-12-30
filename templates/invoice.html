@@ -1,8 +1,8 @@
 {% extends "base.html" %}
-{% block title %}Bill {{ bill.number }}{% endblock %}
+{% block title %}Bill {{ bill.code or bill.number }}{% endblock %}
 {% block body %}
 <p><a href="{{ url_for('invoices') }}">Back to invoices</a></p>
-<h1>Bill {{ bill.number }}: {{ bill.buyer.name }}</h1>
+<h1>Bill {{ bill.code or bill.number }}: {{ bill.buyer.name }}</h1>
 {% if made %}<p class="notice ok" role="status">Invoice made. Check it, then download.</p>{% endif %}
 <p>Dated {{ bill.date }}, for {{ bill.month }}.</p>
 <p class="row"><a class="btn primary" href="{{ url_for('invoice_pdf', invoice_id=inv.id, download=1) }}">Download PDF</a>
@@ -21,6 +21,6 @@
 </div>
 <p>Rupees {{ words(bill.total) }} Only.</p>
 <form method="post" action="{{ url_for('invoice_delete', invoice_id=inv.id) }}">
-  <p><button class="link" data-confirm="Delete bill {{ bill.number }}? This cannot be undone.">Delete this invoice</button></p>
+  <p><button class="link" data-confirm="Delete bill {{ bill.code or bill.number }}? This cannot be undone.">Delete this invoice</button></p>
 </form>
 {% endblock %}

@@ -1,6 +1,7 @@
 {
   "company": "KHUSHI ENTERPRISES",
   "portal_company_id": null,
+  "bill_prefix": "KE",
 
   "esic_code": "13001044830001099",
   "epf_code": "HR/FBD/2760993000",

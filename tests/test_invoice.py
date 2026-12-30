@@ -1,6 +1,7 @@
 """Invoices: the sums of the approved bill, the screen, and who may see what."""
 import io
 import json
+from datetime import date
 
 import pytest
 from openpyxl import load_workbook
@@ -50,7 +51,7 @@ def billing(tmp_path, monkeypatch):
 def make(c, company, number="291", **over):
     data = {"client_company_id": company, "number": number, "dated": "2026-11-01", "month": "2026-10",
             "kind": [x["kind"] for x in SAMPLE], "value": [x["value"] for x in SAMPLE],
-            "quantity": ["2", "", "", "", ""], "rate": ["", "", "", "", ""], **over}
+            "quantity": ["2", "", "", "", ""], "rate": ["", "", "", "", ""], "name": [""] * 5, **over}
     return c.post("/invoices", data=data)
 
 
@@ -132,3 +133,29 @@ def test_the_two_address_lines_stay_two_lines():
     assert address_of({"address_line1": "Plot 1", "address_line2": "Sector 2", "city": "Faridabad"}) == "Plot 1\nSector 2, Faridabad"
     assert address_of({"address_line1": "Plot 1", "address_line2": "", "city": ""}) == "Plot 1"
     assert address_of({}) == ""
+
+
+def test_other_items_and_the_bill_code():
+    bill, errors = I.compute([{"kind": "wages", "value": "1000"}, {"kind": "service", "value": "10"},
+                              {"kind": "other", "name": "  Safety   shoes ", "value": "500", "quantity": "5", "rate": "100"}])
+    assert not errors and [x["label"] for x in bill["lines"]][2] == "Safety shoes"
+    assert [x["amount"] for x in bill["lines"]] == [1000, 100, 500] and bill["subtotal"] == 1600   # no charge on Other
+    assert I.compute([{"kind": "other", "name": " ", "value": "5"}])[1]
+    assert I.bill_code("KE", 292, date(2026, 12, 30)) == "KE/2627/0292"
+    assert I.bill_code("KE", 1, date(2027, 3, 31)) == "KE/2627/0001"
+    assert I.bill_code("KE", 1, date(2027, 4, 1)) == "KE/2728/0001"
+
+
+def test_the_code_is_on_the_bill_and_in_the_list(engine, make_client, billing, monkeypatch):
+    from wd_core import attendance as A
+    from worker_digitizer_app import app
+    monkeypatch.setattr(A, "now_ist", lambda: __import__("datetime").datetime(2026, 11, 20, 10, 0))
+    path = app.config["BILLING_DIR"] / "one.json"
+    path.write_text(json.dumps(dict(json.loads(path.read_text()), bill_prefix="TC")))
+    company = add_company(engine, name="Buyer One")
+    c = client_for(make_client, 1)
+    r = make(c, company, kind=["other"], name=["Uniforms"], value=["900"], quantity=["3"], rate=["300"])
+    seen = text(c.get(r.headers["Location"]))
+    assert "TC/2627/0291" in seen and "Uniforms" in seen
+    assert "TC/2627/0291" in text(c.get("/invoices")) and "TC/2627/0291" in cells(c.get("/invoices.xlsx"))
+    assert c.get(r.headers["Location"].split("?")[0] + ".pdf").data[:4] == b"%PDF"

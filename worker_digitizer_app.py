@@ -1524,11 +1524,14 @@ def invoices_page(client=None, typed=None, errors=(), status=200):
     form = {"number": str(last + 1) if last else "", "dated": today().isoformat(), "month": months[1][0],
             "lines": [{}]}
     form.update(typed or {})
-    listed = [(inv, json.loads(inv.data.decode("utf-8"))["buyer"]["name"]) for inv in all_invoices()]   # as printed
+    example = None
+    if ours and ours.get("bill_prefix"):
+        example = I.bill_code(ours["bill_prefix"], int(form["number"]) if str(form["number"]).isdigit() else 1, today())
+    listed = [(inv, json.loads(inv.data.decode("utf-8"))) for inv in all_invoices()]   # as printed
     return render_template(
         "invoices.html", tab="salary", ready=ours is not None, seller=head, companies=bill_to_choices(),
         company=company, buyer=buyer_of(company) if company else None, months=months, form=form, errors=errors,
-        kinds=I.KINDS, listed=listed, month_label=month_label, rupees=I.rupees, max_lines=MAX_LINES,
+        kinds=I.KINDS, code_example=example, listed=listed, month_label=month_label, rupees=I.rupees, max_lines=MAX_LINES,
         removed=request.args.get("removed")), status
 
 
@@ -1544,8 +1547,9 @@ def invoice_add():
         abort(404)
     f = request.form
     company = active_company(to_int(f.get("client_company_id")))
-    columns = [f.getlist(k)[:MAX_LINES + 1] for k in ("kind", "quantity", "rate", "value")]
-    lines = [dict(zip(("kind", "quantity", "rate", "value"), row)) for row in zip(*columns)]
+    keys = ("kind", "name", "quantity", "rate", "value")
+    columns = [f.getlist(k)[:MAX_LINES + 1] for k in keys]
+    lines = [dict(zip(keys, row)) for row in zip(*columns)]
     typed = {"number": f.get("number", "").strip()[:9], "dated": f.get("dated", ""), "month": f.get("month", ""),
              "lines": lines or [{}]}
     bill, errors = I.compute(lines)
@@ -1570,6 +1574,8 @@ def invoice_add():
     year, month = map(int, typed["month"].split("-"))
     data = dict(bill, number=number, date=dated.strftime("%d/%m/%Y"), month=f"{calendar.month_name[month]}-{year}",
                 seller=head, buyer=buyer_of(company), ours=ours)
+    if ours.get("bill_prefix"):   # kept with the bill: a number once issued never changes
+        data["code"] = I.bill_code(ours["bill_prefix"], number, dated)
     inv = db.Invoice(company_id=g.cid, number=number, client_company_id=company["id"], dated=dated,
                      month=typed["month"], total=bill["total"], created_by=g.uid,
                      data=json.dumps(data).encode("utf-8"))
@@ -1610,7 +1616,7 @@ def invoices_xlsx():
     rows = []
     for inv in all_invoices():
         bill = json.loads(inv.data.decode("utf-8"))
-        rows.append([inv.number, bill["date"], bill["buyer"]["name"], bill["month"], bill["subtotal"], bill["sgst"],
+        rows.append([bill.get("code") or inv.number, bill["date"], bill["buyer"]["name"], bill["month"], bill["subtotal"], bill["sgst"],
                      bill["cgst"], bill["total"]])
     return excel("invoices.xlsx", [("Invoices", ["Bill No", "Date", "Company", "Month", "Sub total", "SGST",
                                                  "CGST", "Total"], rows)])
