@@ -58,9 +58,9 @@ def words(n):
 
 
 def bill_code(prefix, number, dated):
-    """'KE', 292, 2026-12-30 -> 'KE/2627/0292'. The financial year starts in April."""
+    """'KE', 292, 2026-12-30 -> 'KE/26-27/0292'. The financial year starts in April."""
     start = dated.year if dated.month >= 4 else dated.year - 1
-    return f"{prefix}/{start % 100:02d}{(start + 1) % 100:02d}/{number:04d}"
+    return f"{prefix}/{start % 100:02d}-{(start + 1) % 100:02d}/{number:04d}"
 
 
 def compute(typed):

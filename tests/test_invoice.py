@@ -141,9 +141,9 @@ def test_other_items_and_the_bill_code():
     assert not errors and [x["label"] for x in bill["lines"]][2] == "Safety shoes"
     assert [x["amount"] for x in bill["lines"]] == [1000, 100, 500] and bill["subtotal"] == 1600   # no charge on Other
     assert I.compute([{"kind": "other", "name": " ", "value": "5"}])[1]
-    assert I.bill_code("KE", 292, date(2026, 12, 30)) == "KE/2627/0292"
-    assert I.bill_code("KE", 1, date(2027, 3, 31)) == "KE/2627/0001"
-    assert I.bill_code("KE", 1, date(2027, 4, 1)) == "KE/2728/0001"
+    assert I.bill_code("KE", 292, date(2026, 12, 30)) == "KE/26-27/0292"
+    assert I.bill_code("KE", 1, date(2027, 3, 31)) == "KE/26-27/0001"
+    assert I.bill_code("KE", 1, date(2027, 4, 1)) == "KE/27-28/0001"
 
 
 def test_the_code_is_on_the_bill_and_in_the_list(engine, make_client, billing, monkeypatch):
@@ -156,6 +156,6 @@ def test_the_code_is_on_the_bill_and_in_the_list(engine, make_client, billing, m
     c = client_for(make_client, 1)
     r = make(c, company, kind=["other"], name=["Uniforms"], value=["900"], quantity=["3"], rate=["300"])
     seen = text(c.get(r.headers["Location"]))
-    assert "TC/2627/0291" in seen and "Uniforms" in seen
-    assert "TC/2627/0291" in text(c.get("/invoices")) and "TC/2627/0291" in cells(c.get("/invoices.xlsx"))
+    assert "TC/26-27/0291" in seen and "Uniforms" in seen
+    assert "TC/26-27/0291" in text(c.get("/invoices")) and "TC/26-27/0291" in cells(c.get("/invoices.xlsx"))
     assert c.get(r.headers["Location"].split("?")[0] + ".pdf").data[:4] == b"%PDF"
