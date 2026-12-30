@@ -140,6 +140,7 @@ def build_pdf(bill):
     top, left, right = 20, X + 2, X + 106
     y = put(left, top + 2, 100, bill["seller"]["name"], 15, True, h=7)
     left_end = put(left, y, 100, bill["seller"]["address"] or " ", colour=grey)
+    left_end = put(left, left_end, 100, f"GSTIN/UIN: {ours.get('gst_no', '')}")
     put(right, top + 2, 40, f"Bill No: {bill['number']}", 11, True)
     put(right + 38, top + 2, 40, f"Dated: {bill['date']}", 11, True, "R")
     y = top + 11
@@ -222,4 +223,5 @@ def build_pdf(bill):
     put(X + 106, end2 + 30, 78, "Authorised Signatory", 9.5, True, "R")
     pdf.rect(X, end2, W, 37)
     pdf.line(X + 104, end2, X + 104, end2 + 37)
+    put(X, end2 + 39, W, "This is a Computer-Generated Invoice", 9, align="C", colour=grey)
     return bytes(pdf.output())
