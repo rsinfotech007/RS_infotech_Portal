@@ -145,15 +145,17 @@
         var select = row.querySelector("select"), option = select.options[select.selectedIndex];
         row.querySelector(".ask").textContent = option.dataset.ask || "Amount (Rs.)";
         row.querySelector(".itemname").hidden = select.value !== "other";
-        return { row: row, kind: select.value, value: num(row.querySelector("[name=value]").value) };
+        row.querySelector(".pct").hidden = select.value !== "pf";
+        return { row: row, kind: select.value, value: num(row.querySelector("[name=value]").value),
+                 percent: num(row.querySelector("[name=percent]").value) };
       });
       var base = 0, sub = 0;
       read.forEach(function (l) { if ((l.kind === "wages" || l.kind === "bonus") && l.value !== null) base += half(l.value); });
       read.forEach(function (l, i) {
         var v = l.value, amount = null;
-        if (v !== null && l.kind) {
+        if (v !== null && l.kind && !(l.kind === "pf" && l.percent === null)) {
           amount = l.kind === "service" ? half(base * v / 100) : l.kind === "esic" ? half(v * 3.25 / 100)
-            : l.kind === "lwf" ? half(v * 2) : half(v);
+            : l.kind === "lwf" ? half(v * 2) : l.kind === "pf" ? half(v * l.percent / 100) : half(v);
           sub += amount;
         }
         l.row.querySelector(".sno").textContent = i + 1 + ".";

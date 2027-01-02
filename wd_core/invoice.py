@@ -12,8 +12,9 @@ KINDS = {"wages": ("Wages for Supply of Labour Contract Works", "Amount (Rs.)"),
          "service": ("Service Charge", "Percentage (%)"),
          "esic": ("ESIC", "Figure to take 3.25% of (Rs.)"),
          "lwf": ("LWF", "LWF figure, billed twice (Rs.)"),
+         "pf": ("PF", "PF wages figure (Rs.)"),   # the person also types the percentage
          "other": ("Other", "Amount (Rs.)")}   # anything not listed: the person names it
-ONCE = ("service", "esic", "lwf")
+ONCE = ("service", "esic", "lwf", "pf")
 ESIC_RATE, GST_RATE = Decimal("3.25"), Decimal("9")
 
 
@@ -64,7 +65,7 @@ def bill_code(prefix, number, dated):
 
 
 def compute(typed):
-    """typed: [{kind, name, quantity, rate, value}] in bill order -> (bill, errors). Service charge is a percentage of
+    """typed: [{kind, name, percent, quantity, rate, value}] in bill order -> (bill, errors). Service charge is a percentage of
     the wages plus the bonus on this bill, wherever those lines sit."""
     errors, values = [], []
     seen = set()
@@ -76,6 +77,8 @@ def compute(typed):
             errors.append(f"Line {number} ({KINDS[kind][0]}): enter a number.")
         elif kind == "service" and value > 100:
             errors.append(f"Line {number}: the percentage cannot be above 100.")
+        elif kind == "pf" and not 0 < (parse_number(line.get("percent")) or 0) <= 100:
+            errors.append(f"Line {number}: enter the PF percentage.")
         elif kind == "other" and not str(line.get("name") or "").strip():
             errors.append(f"Line {number}: name the item.")
         elif kind in ONCE and kind in seen:
@@ -95,6 +98,9 @@ def compute(typed):
         label = KINDS[kind][0]
         if kind in ("wages", "bonus"):
             amount = whole(value)
+        elif kind == "pf":
+            percent = parse_number(line["percent"])
+            label, amount = f"PF @{plain(percent)}% ({rupees(whole(value))})", whole(value * percent / 100)
         elif kind == "other":
             label, amount = " ".join(str(line["name"]).split())[:60], whole(value)
         elif kind == "service":

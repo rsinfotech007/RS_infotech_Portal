@@ -426,7 +426,8 @@ BILL_FIGURES = ("wages", "esi_base", "lwf")
 
 
 def read_bill_figures(data, filename=""):
-    """A salary or compliance sheet -> {wages, esi_base, lwf, service, month} for the invoice. Results saved in the
+    """A salary or compliance sheet -> {wages, esi_base, lwf, pf_base, service, month} for the invoice.
+    pf_base is the earned BASIC total, None when the sheet has no PF column. Results saved in the
     file (Excel saves them, and hand edits with them) win; a file never opened in Excel still holds formulas only, so
     the totals this app stored in it are used."""
     from openpyxl import load_workbook
@@ -463,12 +464,19 @@ def read_bill_figures(data, filename=""):
         if not all(isinstance(v, (int, float)) for v in found.values()):
             raise ValueError("The totals in this file are not worked out yet. Open it in Excel, press Save, and "
                              "upload it again.")
+    pf_base = None
+    if {"EPFO DED", "EPF DED", "PF", "EPF"} & set(heads):
+        basic = len(heads) - 1 - heads[::-1].index("BASIC") if "BASIC" in heads else None   # the earned one
+        pf_base = grid[end][basic] if basic is not None else None
+        if not isinstance(pf_base, (int, float)):
+            pf_base = next((x.value for x in shown.custom_doc_props.props if x.name == "bill_pf_base"), None)
     service = ""
     for line in typed.worksheets[0].iter_rows():
         if any(norm(c.value) == "SERVICE CHARGE" for c in line):
             rate = next((m[1] for c in line for m in [re.search(r"\*\s*(\d+(?:\.\d+)?)%", str(c.value))] if m), "")
             service = rate
     return dict({k: round_half_up(str(v)) for k, v in found.items()}, service=service,
+                pf_base=round_half_up(str(pf_base)) if isinstance(pf_base, (int, float)) else None,
                 month=find_month([v for r in grid[:top] for v in r if isinstance(v, str)] + [filename]))
 
 
@@ -537,6 +545,6 @@ def salary_xlsx(headings, days_in_month, rows, compliance=False, doubled_ot=True
     sheet.sheet_properties.pageSetUpPr.fitToPage = True
     from openpyxl.packaging.custom import IntProperty
     lines = [_values(row, n, days_in_month, compliance, doubled_ot) for n, row in enumerate(rows, 1)]
-    for key, column in zip(BILL_FIGURES, ("gross", "wages", "lwf")):   # for the invoice, if never saved in Excel
+    for key, column in zip(BILL_FIGURES + ("pf_base",), ("gross", "wages", "lwf", "e_basic")):   # for the invoice, if never saved in Excel
         book.custom_doc_props.append(IntProperty(name="bill_" + key, value=int(sum(v[column] for v in lines))))
     return _save(book)

@@ -22,7 +22,7 @@
   <label for="sheet">Fill the bill from a compliance sheet (.xlsx) <span class="hint">optional</span></label>
   <input id="sheet" type="file" name="sheet" accept=".xlsx" required>
   <p class="row"><button>Fill from the sheet</button></p>
-  {% if filled %}<p class="notice ok" role="status">Filled from {{ filled.file }}: wages {{ rupees(filled.wages) }} (the TOTAL column), ESIC figure {{ rupees(filled.esi_base) }} (the ESI AMT line), LWF figure {{ rupees(filled.lwf) }} (the LWF column){% if filled.service %}, service charge {{ filled.service }}%{% endif %}. Check them below, then make the invoice.</p>{% endif %}
+  {% if filled %}<p class="notice ok" role="status">Filled from {{ filled.file }}: wages {{ rupees(filled.wages) }} (the TOTAL column), ESIC figure {{ rupees(filled.esi_base) }} (the ESI AMT line), LWF figure {{ rupees(filled.lwf) }} (the LWF column){% if filled.pf_base is not none %}, PF figure {{ rupees(filled.pf_base) }} (the earned BASIC: type the PF percentage on its line){% endif %}{% if filled.service %}, service charge {{ filled.service }}%{% endif %}. Check them below, then make the invoice.</p>{% endif %}
 </form>
 <form method="post" action="{{ url_for('invoice_add') }}" id="invoice">
   <input type="hidden" name="client_company_id" value="{{ company.id }}">
@@ -48,6 +48,7 @@
       <label>Quantity<input name="quantity" autocomplete="off" maxlength="12" value="{{ line.quantity }}"></label>
       <label>Rate<input name="rate" autocomplete="off" maxlength="14" value="{{ line.rate }}"></label>
       <label class="itemname"{% if line.kind != "other" %} hidden{% endif %}>Name of the item<input name="name" autocomplete="off" maxlength="60" value="{{ line.name }}"></label>
+      <label class="pct"{% if line.kind != "pf" %} hidden{% endif %}>Percentage (%)<input name="percent" inputmode="decimal" autocomplete="off" value="{{ line.percent }}"></label>
       <p class="made">Amount: <output>-</output></p>
       <button type="button" class="link" data-remove>Remove</button>
     </div>

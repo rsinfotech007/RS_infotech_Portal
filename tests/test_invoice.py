@@ -198,3 +198,20 @@ def test_figures_are_read_from_a_sheet(engine, make_client, billing, monkeypatch
     bad = c.post("/invoices/from-sheet", data={"client_company_id": company, "sheet": (io.BytesIO(b"no"), "c.xlsx")})
     assert bad.status_code == 422 and "could not be opened" in text(bad)
 
+
+def test_pf_line_takes_a_typed_percentage():
+    bill, errors = I.compute([{"kind": "pf", "value": "15,60,000", "percent": "13"}])
+    assert not errors and bill["lines"][0] == {"label": "PF @13% (15,60,000)", "amount": 202800, "quantity": "", "rate": ""}
+    for percent in ("", "0", "101", "abc"):
+        assert I.compute([{"kind": "pf", "value": "100", "percent": percent}])[1], percent
+
+
+def test_the_sheet_gives_the_pf_figure(engine, make_client, billing):
+    from wd_core import salary as S
+    assert S.read_bill_figures(made_sheet())["pf_base"] == 15250 + 10675            # the earned BASIC
+    company = add_company(engine, name="Buyer One")
+    c = client_for(make_client, 1)
+    page = text(c.post("/invoices/from-sheet", data={"client_company_id": company,
+                                                    "sheet": (io.BytesIO(made_sheet()), "c.xlsx")}))
+    assert "PF figure 25,925" in page and 'value="25925"' in page
+

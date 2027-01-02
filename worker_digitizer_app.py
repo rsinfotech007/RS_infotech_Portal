@@ -13,6 +13,7 @@ import tempfile
 import threading
 from datetime import date, timedelta
 from decimal import Decimal
+from itertools import zip_longest
 from pathlib import Path
 
 from flask import Flask, Request, Response, abort, g, redirect, render_template, request, send_file, url_for
@@ -1562,6 +1563,8 @@ def invoice_from_sheet():
     if found["service"]:
         lines.append({"kind": "service", "value": found["service"]})
     lines += [{"kind": "esic", "value": str(found["esi_base"])}, {"kind": "lwf", "value": str(found["lwf"])}]
+    if found["pf_base"] is not None:   # the percentage is theirs to type
+        lines.append({"kind": "pf", "value": str(found["pf_base"])})
     typed = {"lines": lines}
     if found["month"] in [k for k, _ in month_choices()]:
         typed["month"] = found["month"]
@@ -1575,9 +1578,9 @@ def invoice_add():
         abort(404)
     f = request.form
     company = active_company(to_int(f.get("client_company_id")))
-    keys = ("kind", "name", "quantity", "rate", "value")
+    keys = ("kind", "name", "percent", "quantity", "rate", "value")
     columns = [f.getlist(k)[:MAX_LINES + 1] for k in keys]
-    lines = [dict(zip(keys, row)) for row in zip(*columns)]
+    lines = [dict(zip(keys, row)) for row in zip_longest(*columns, fillvalue="")]
     typed = {"number": f.get("number", "").strip()[:9], "dated": f.get("dated", ""), "month": f.get("month", ""),
              "lines": lines or [{}]}
     bill, errors = I.compute(lines)
