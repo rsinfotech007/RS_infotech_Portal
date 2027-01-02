@@ -159,3 +159,42 @@ def test_the_code_is_on_the_bill_and_in_the_list(engine, make_client, billing, m
     assert "TC/26-27/0291" in seen and "Uniforms" in seen
     assert "TC/26-27/0291" in text(c.get("/invoices")) and "TC/26-27/0291" in cells(c.get("/invoices.xlsx"))
     assert c.get(r.headers["Location"].split("?")[0] + ".pdf").data[:4] == b"%PDF"
+
+
+def made_sheet(compliance=True):
+    from wd_core import salary as S
+    rows = [dict(name=n, basic=15250, hra=2750, conv=0, days=d, ot=o, advance=0) for n, d, o in
+            (("One", 30, 100), ("Two", 21, 62))]
+    return S.salary_xlsx(["FIRM", "", "", "SALARY SHEET FOR THE MONTH OF NOVEMBER-26"], 30, rows, compliance=compliance)
+
+
+def test_figures_are_read_from_a_sheet(engine, make_client, billing, monkeypatch):
+    from wd_core import attendance as A, salary as S
+    monkeypatch.setattr(A, "now_ist", lambda: __import__("datetime").datetime(2026, 12, 20, 10, 0))
+    # two workers: GWR on the monthly 18,000 whatever the days
+    rows = [S.pay({"basic": 15250, "hra": 2750, "days": d, "ot": o}, 30) for d, o in ((30, 100), (21, 62))]
+    assert [int(r["gwr"]) for r in rows] == [7500, 4650] and [int(r["pf"]) for r in rows] == [1830, 1281]
+    wages = sum(r["gross"] for r in rows)
+    lwf = sum(r["lwf"] for r in rows)
+    found = S.read_bill_figures(made_sheet(), "x.xlsx")                   # never opened in Excel: stored totals
+    assert (found["wages"], found["esi_base"], found["lwf"]) == (wages, wages, lwf)
+    assert found["service"] == "6" and found["month"] == "2026-11"
+
+    book = load_workbook(io.BytesIO(made_sheet()))                        # as Excel saves it: results win
+    ws = book.active
+    head = [c.value for c in ws[5]]
+    total, lwf_at = len(head) - head[::-1].index("TOTAL"), head.index("LWF") + 1
+    end = next(r for r in range(6, ws.max_row + 1) if ws.cell(r, 3).value == "TOTAL")
+    ws.cell(end, total).value, ws.cell(end, lwf_at).value = 1234567, 4321
+    next(r for r in ws.iter_rows() if any(c.value == "ESI AMT" for c in r))[total - 1].value = 2000000
+    saved = io.BytesIO()
+    book.save(saved)
+    company = add_company(engine, name="Buyer One")
+    c = client_for(make_client, 1)
+    r = c.post("/invoices/from-sheet", data={"client_company_id": company, "sheet": (io.BytesIO(saved.getvalue()), "c.xlsx")})
+    page = text(r)
+    assert r.status_code == 200 and 'value="1234567"' in page and 'value="2000000"' in page and 'value="4321"' in page
+    assert "wages 12,34,567" in page and query(engine, db.Invoice) == []       # filled, not saved
+    bad = c.post("/invoices/from-sheet", data={"client_company_id": company, "sheet": (io.BytesIO(b"no"), "c.xlsx")})
+    assert bad.status_code == 422 and "could not be opened" in text(bad)
+

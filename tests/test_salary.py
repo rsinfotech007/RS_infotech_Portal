@@ -62,8 +62,9 @@ def test_esi_limit_goes_by_basic_and_the_split_keeps_the_wages():
 def test_sums_match_the_formulas_of_the_clients_sheet():
     row = {"basic": 16800, "days": 28, "ot": 62}
     s = S.pay(row, 30, advance=6000)
-    assert (s["e_basic"], s["gwr"], s["gross"], s["otamt"]) == (15680, 4051, 19731, 31)
-    assert (s["esic"], s["lwf"], s["int"], s["net"]) == (148, 35, 20, 13528)
+    assert (s["e_basic"], s["gwr"], s["gross"], s["otamt"]) == (15680, 4340, 20020, 31)
+    assert (s["esic"], s["lwf"], s["int"], s["net"]) == (150, 35, 20, 11933)
+    assert s["pf"] == 1882 and s["ded"] == 8087        # PF: 12% of the earned BASIC, taken from the worker
     assert S.pay({"basic": 22000, "days": 31, "ot": 69}, 31)["esic"] == 0      # above the ESI limit
     assert S.pay(dict(row, hra=3000, conv=600), 30)["total"] == 20400      # HRA and CONV count towards OT pay
     assert S.pay(row, 30)["int"] == 0 and S.round_half_up("34.5") == 35        # Excel's rounding, not Python's
@@ -133,7 +134,7 @@ def test_sheet_upload_gives_salary_and_compliance_files(engine, setup):
     assert r.status_code == 303
     run = r.headers["Location"]
     page = text(c.get(run))
-    assert "13,528" in page and "1 row is not matched" in page and "not a number" in page and "(40)" in page
+    assert "12,107" in page and "1 row is not matched" in page and "not a number" in page and "(40)" in page
     assert "Download salary sheet" not in page and "Download compliance sheet" not in page    # look first
     for kind, other, mine in (("salary", "compliance", "<th>ADV</th>"), ("compliance", "salary", "<th>OT</th>")):
         seen = text(c.get(f"{run}?view={kind}"))
@@ -147,8 +148,9 @@ def test_sheet_upload_gives_salary_and_compliance_files(engine, setup):
     assert sheet["A1"].value == "SAMPLE CONTRACTOR" and sheet["A2"].value == "M/s Client Test Components"
     assert sheet["A4"].value.endswith("NOVEMBER-26") and sheet["O4"].value == 30
     assert row["ESINumber"] == "0012345" and row["Account No"] == "000123456789" and row["ADV"] == 6000
-    assert row["OT"] == 62 and row["OT AMT."] == "=ROUND(P6/2,0)" and row["GWR"] == "=ROUND((R6+S6+T6)/$O$4/8*P6,0)"
-    assert row["NET AMT."] == "=ROUND(V6-AA6,0)" and list(row)[-2:] == ["NET AMT.", "SIGN."] and row["INT"] == "=IF(Y6>5000,ROUND((Y6-5000)*2%,0),0)"
+    assert row["OT"] == 62 and row["OT AMT."] == "=ROUND(P6/2,0)" and row["GWR"] == "=ROUND(N6/$O$4/8*P6,0)"
+    assert row["NET AMT."] == "=ROUND(V6-AB6,0)" and list(row)[-2:] == ["NET AMT.", "SIGN."] and row["INT"] == "=IF(Z6>5000,ROUND((Z6-5000)*2%,0),0)"
+    assert row["EPFO DED."] == "=ROUND(R6*12%,0)"                               # PF on the earned BASIC
     assert row["ESIC"] == "=IF(K6<=21000,ROUND(V6*0.75%,0),0)"                # on total wages, OT included
     assert sheet["C7"].value == "=1+1" and sheet["C7"].data_type == "s"
     assert sheet["K8"].value == "=SUM(K6:K7)"
@@ -157,8 +159,8 @@ def test_sheet_upload_gives_salary_and_compliance_files(engine, setup):
     head = [x.value for x in sheet[5]]
     row = dict(zip(head, [x.value for x in sheet[6]]))
     assert not {"ADV", "INT", "OT AMT."} & set(head)
-    assert row["OT"] == 31 and row["GWR"] == 4051      # the same pay as the salary sheet
-    assert row["TOTAL DED."].count("+") == 1                     # ESI + LWF only
+    assert row["OT"] == 31 and row["GWR"] == 4340      # the same pay as the salary sheet
+    assert row["TOTAL DED."].count("+") == 2                     # PF, ESI and LWF
 
 
 def test_unmatched_row_can_be_matched_by_code_and_missed_advance_is_flagged(engine, setup):
@@ -312,18 +314,18 @@ def test_figures_that_differ_from_the_file_are_listed_with_their_formula(setup):
                             "STATUTORY DEDUCTION", None, "TOTAL DED.", "PAYBLE AMOUNT"],
                  [None] * 8 + ["E.S.I 0.75%", "LWF 0.02%"],
                  ["Right Person", "F", 15000, 30, 0, 15000, 0, 15000, 113, 30, 143, 14857],
-                 ["Wrong Person", "F", 16800, 6, 156, 3360, 10920, 14280, 107, 28.56, 135.56, 14144.44]):
+                 ["Wrong Person", "F", 16800, 6, 156, 3360, 2184, 5544, 42, 11.088, 53.088, 5490.912]):
         book.active.append(line)
     out = io.BytesIO()
     book.save(out)
     rows = S.read_input(out.getvalue(), "NOV 2026.xlsx")["rows"]
-    assert rows[1]["given"] == {"wages": 3360, "ot_pay": 10920, "total": 14280, "esic": 107, "lwf": 28.56,
-                                "ded": 135.56, "net": 14144.44}
+    assert rows[1]["given"] == {"wages": 3360, "ot_pay": 2184, "total": 5544, "esic": 42, "lwf": 11.088,
+                                "ded": 53.088, "net": 5490.912}
     run = upload(c, out.getvalue(), "NOV 2026.xlsx").headers["Location"]
     page = text(c.get(run))
-    assert "do not match your file" in page and "ROUND(basic wages ÷ 30 ÷ 8 × OT)" in page
+    assert "do not match your file" in page and "ROUND(total salary ÷ 30 ÷ 8 × OT)" in page
     seen = text(c.get(run + "?view=salary"))
-    assert "Your file: 10,920" in seen and "ROUND(3,360 basic wages ÷ 30 ÷ 8 × 156 OT hours)" in seen
+    assert "Your file: 2,184" in seen and "ROUND(16,800 total salary ÷ 30 ÷ 8 × 156 OT hours)" in seen
     assert seen.count('class="diff"') >= 4 and "Show every entry" not in seen
     assert 'class="diff"' not in text(c.get(run + "?view=compliance"))          # the salary sheet only
     assert "10,920" in page and "2,184" in page
@@ -339,3 +341,11 @@ def test_no_warning_when_the_file_has_nothing_to_compare_or_agrees(setup):
     out = io.BytesIO()
     book.save(out)
     assert "do not match" not in text(c.get(upload(c, out.getvalue()).headers["Location"]))
+
+
+def test_pf_is_not_reported_as_a_difference_when_the_file_has_none():
+    row = {"basic": 15250, "hra": 2750, "days": 30, "ot": 0, "advance": 0}
+    sums = S.pay(row, 30)
+    theirs = {"ded": float(sums["esic"] + sums["lwf"]), "net": float(sums["net"] + sums["pf"])}
+    assert S.differences([dict(row, name="A", sums=sums, given=theirs)], 30)["entries"] == []
+    assert S.differences([dict(row, name="A", sums=sums, given=dict(theirs, pf=0))], 30)["entries"]

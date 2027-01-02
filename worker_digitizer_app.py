@@ -1516,7 +1516,7 @@ def all_invoices(client=None):
     return q.order_by(db.Invoice.number.desc()).all()
 
 
-def invoices_page(client=None, typed=None, errors=(), status=200):
+def invoices_page(client=None, typed=None, errors=(), status=200, filled=None):
     head, ours = seller()
     company = active_company(client) if client else None
     months = month_choices()
@@ -1531,13 +1531,41 @@ def invoices_page(client=None, typed=None, errors=(), status=200):
     return render_template(
         "invoices.html", tab="salary", ready=ours is not None, seller=head, companies=bill_to_choices(),
         company=company, buyer=buyer_of(company) if company else None, months=months, form=form, errors=errors,
-        kinds=I.KINDS, code_example=example, listed=listed, month_label=month_label, rupees=I.rupees, max_lines=MAX_LINES,
+        kinds=I.KINDS, code_example=example, filled=filled, listed=listed, month_label=month_label, rupees=I.rupees, max_lines=MAX_LINES,
         removed=request.args.get("removed")), status
 
 
 @app.get("/invoices")
 def invoices():
     return invoices_page(request.args.get("client", type=int))
+
+
+@app.post("/invoices/from-sheet")
+def invoice_from_sheet():
+    """Read an uploaded salary or compliance sheet and fill the particulars; nothing is saved."""
+    if seller()[1] is None:
+        abort(404)
+    company = active_company(to_int(request.form.get("client_company_id")))
+    if company is None:
+        return invoices_page(errors=["Choose the company first."], status=422)
+    upload_ = request.files.get("sheet")
+    if not upload_ or not upload_.filename:
+        return invoices_page(company["id"], errors=["Choose the sheet's Excel file."], status=422)
+    data = upload_.stream.read(MAX_SHEET + 1)
+    if len(data) > MAX_SHEET:
+        return invoices_page(company["id"], errors=["That Excel file is too big (2 MB at most)."], status=422)
+    try:
+        found = S.read_bill_figures(data, upload_.filename)
+    except ValueError as err:
+        return invoices_page(company["id"], errors=[str(err)], status=422)
+    lines = [{"kind": "wages", "value": str(found["wages"])}]
+    if found["service"]:
+        lines.append({"kind": "service", "value": found["service"]})
+    lines += [{"kind": "esic", "value": str(found["esi_base"])}, {"kind": "lwf", "value": str(found["lwf"])}]
+    typed = {"lines": lines}
+    if found["month"] in [k for k, _ in month_choices()]:
+        typed["month"] = found["month"]
+    return invoices_page(company["id"], typed, filled=dict(found, file=upload_.filename[:80]))
 
 
 @app.post("/invoices")

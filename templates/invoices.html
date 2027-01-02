@@ -17,6 +17,13 @@
     {% for c in companies %}<option value="{{ c.id }}"{% if company and company.id in c.ids %} selected{% endif %}>{{ c.label }}</option>{% endfor %}</select>
 </form>
 {% if company %}
+<form class="card" method="post" action="{{ url_for('invoice_from_sheet') }}" enctype="multipart/form-data" data-wait="Reading the sheet.">
+  <input type="hidden" name="client_company_id" value="{{ company.id }}">
+  <label for="sheet">Fill the bill from a compliance sheet (.xlsx) <span class="hint">optional</span></label>
+  <input id="sheet" type="file" name="sheet" accept=".xlsx" required>
+  <p class="row"><button>Fill from the sheet</button></p>
+  {% if filled %}<p class="notice ok" role="status">Filled from {{ filled.file }}: wages {{ rupees(filled.wages) }} (the TOTAL column), ESIC figure {{ rupees(filled.esi_base) }} (the ESI AMT line), LWF figure {{ rupees(filled.lwf) }} (the LWF column){% if filled.service %}, service charge {{ filled.service }}%{% endif %}. Check them below, then make the invoice.</p>{% endif %}
+</form>
 <form method="post" action="{{ url_for('invoice_add') }}" id="invoice">
   <input type="hidden" name="client_company_id" value="{{ company.id }}">
   <div class="card">

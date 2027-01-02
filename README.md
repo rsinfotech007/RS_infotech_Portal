@@ -20,7 +20,7 @@ API, no cloud OCR, no outside network call.
   match; otherwise type the worker's code. Company, month, ADV and worker details are read from the sheet or file
   name; without an ADV column the app's advances for that month are deducted (2% interest on the
   part above 5,000). The import counts days marked Working with both In and Out, takes hours above the usual hours
-  as overtime (OT pay is the salary earned that month ÷ days in the month ÷ 8 × OT hours) and uses each worker's current salary. The compliance sheet has no advance or interest columns and, for an uploaded file, its OT column is half the file's OT (the company's OT figure is twice the hours worked); its pay
+  as overtime and uses each worker's current salary. The compliance sheet has no advance or interest columns and, for an uploaded file, its OT column is half the file's OT (the company's OT figure is twice the hours worked); its pay
   is the same as the salary sheet.
 - **Checking before download**: the result page shows the salary sheet or the compliance sheet in full, one at a
   time, each with its own download button.
@@ -39,6 +39,11 @@ API, no cloud OCR, no outside network call.
   charge, ESIC, LWF, or Other with its own name). Bills are numbered like KE/26-27/0292. Service charge, ESIC, LWF, SGST and CGST are worked out; the bill is a PDF. A company's invoice name (set in the
   portal) is printed instead of its list name, and units that would print the same buyer are one entry. The seller's
   name and address come from the portal (`environ["portal.company"]`); fixed details are in `billing_companies/`.
+- **PF and OT pay**: PF (EPFO DED.) is 12% of the earned BASIC and is deducted from the worker. OT pay is the
+  monthly TOTAL ÷ days in the month ÷ 8 × OT hours, however many days were worked.
+- **Bill from a sheet**: on Invoices, upload a salary or compliance sheet to fill the wages (TOTAL column), service
+  charge, ESIC figure (the ESI AMT line) and LWF figure (the LWF column, billed twice). Nothing is saved until
+  the invoice is made.
 - **Excel downloads**: every list (workers, attendance, a worker's month, advances, salary sheets, accuracy,
   word lists).
 - **Workers**: search, filters, Excel download, one-page PDF with Hindi labels. On a worker's page, change the remark

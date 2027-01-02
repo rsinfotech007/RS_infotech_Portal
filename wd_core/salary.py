@@ -33,6 +33,7 @@ HEADINGS = {"name": ("NAME OF EMPLOYEES", "NAME OF EMPLOYEE", "EMPLOYEE NAME", "
 DETAILS = ("esic_no", "joining_date", "mobile", "account_no", "ifsc")
 # the file's own worked-out columns, only to be compared with ours: key, label, headings
 GIVEN = (("ot_pay", "OT pay (GWR)", ("GWR",)), ("total", "Total wages", ("TOTAL",)),
+         ("pf", "PF", ("EPFO DED", "EPF DED", "PF", "EPF")),
          ("esic", "ESI", ("ESIC", "ESI", "E S I 0 75")), ("lwf", "LWF", ("LWF", "LWF 0 02")),
          ("ded", "Total deductions", ("TOTAL DED",)),
          ("net", "Net pay", ("PAYBLE AMOUNT", "PAYABLE AMOUNT", "NET AMT", "NET PAYABLE")))
@@ -206,6 +207,9 @@ def split_basic(row):
 
 
 # ---------- the sums, the same as the formulas written into the sheet ----------
+PF_RATE = Decimal("0.12")
+
+
 def pay(row, days_in_month, advance=0):
     d = Decimal(days_in_month)
     basic, days, ot = (Decimal(str(row[k])) for k in ("basic", "days", "ot"))
@@ -216,17 +220,17 @@ def pay(row, days_in_month, advance=0):
     out["e_basic"], out["e_conv"] = (round_half_up(x * days / d) for x in (basic, conv))
     # HRA is what is left of the earned salary, so splitting it off never moves a total by a rounded rupee
     out["e_hra"] = round_half_up((basic + hra) * days / d) - out["e_basic"]
-    # OT pay goes by the salary earned this month, not the monthly figure, as the company's attendance sheet does
-    out["gwr"] = round_half_up((out["e_basic"] + out["e_hra"] + out["e_conv"]) * ot / (d * 8))
+    out["gwr"] = round_half_up(total * ot / (d * 8))   # by the monthly TOTAL, however many days were worked
     out["gross"] = out["e_basic"] + out["e_hra"] + out["e_conv"] + out["gwr"]
     # every amount on the sheet is a whole rupee
     # who pays ESI goes by BASIC (at most BASIC_PAY on the sheet); what they pay it on is everything earned, OT included
     out["wages"] = out["gross"] if basic <= 21000 else 0
     out["esic"] = round_half_up(out["wages"] * Decimal("0.0075"))
     out["lwf"] = 35 if out["gross"] > 15500 else round_half_up(out["gross"] * Decimal("0.002"))
+    out["pf"] = round_half_up(out["e_basic"] * PF_RATE)
     out["adv"] = advance
     out["int"] = round_half_up((advance - 5000) * Decimal("0.02")) if advance > 5000 else 0
-    out["ded"] = out["esic"] + out["lwf"] + advance + out["int"]
+    out["ded"] = out["pf"] + out["esic"] + out["lwf"] + advance + out["int"]
     out["net"] = round_half_up(out["gross"] - out["ded"])   # ded is whole already
     return out
 
@@ -236,11 +240,12 @@ def formulas(days_in_month):
     """What each compared column is worked out with, in words."""
     d = days_in_month
     return {"wages": ("Basic wages (BASIC + HRA)", f"ROUND(total salary ÷ {d} × DAYS)"),
-            "ot_pay": ("OT pay (GWR)", f"ROUND(basic wages ÷ {d} ÷ 8 × OT)"),
+            "ot_pay": ("OT pay (GWR)", f"ROUND(total salary ÷ {d} ÷ 8 × OT)"),
             "total": ("Total wages", "basic wages + OT pay"),
+            "pf": ("PF", "ROUND(earned BASIC × 12%)"),
             "esic": ("ESI", "ROUND(total wages, OT pay included, × 0.75%) when BASIC is 21,000 or less"),
             "lwf": ("LWF", "35 when total wages are above 15,500, otherwise ROUND(total wages × 0.2%)"),
-            "ded": ("Total deductions", "ESI + LWF + advance + interest (2% of any advance above 5,000)"),
+            "ded": ("Total deductions", "PF + ESI + LWF + advance + interest (2% of any advance above 5,000); PF only when your file has it"),
             "net": ("Net pay", "ROUND(total wages − total deductions)")}
 
 
@@ -256,6 +261,8 @@ def _gaps(row):
     for key in formulas(30):
         if key in row.get("given", {}):
             yours, mine = round_half_up(str(row["given"][key])), _mine(key, row["sums"])
+            if key in ("ded", "net") and "pf" not in row["given"]:   # the file has no PF: compare without it
+                mine += row["sums"]["pf"] if key == "net" else -row["sums"]["pf"]
             if abs(mine - yours) > 1:
                 found.append((key, yours, mine))
     return found
@@ -271,7 +278,9 @@ def differences(rows, days_in_month):
             entries += [{"name": n, "column": label, "yours": y, "ours": m} for n, y, m in wrong]
             columns.append({"label": label, "formula": formula, "wrong": len(wrong), "checked": len(have),
                             "yours": sum(round_half_up(str(r["given"][key])) for r in have),
-                            "ours": sum(_mine(key, r["sums"]) for r in have)})
+                            "ours": sum(_mine(key, r["sums"]) for r in have)
+                                    + sum(r["sums"]["pf"] * (1 if key == "net" else -1) for r in have
+                                          if key in ("ded", "net") and "pf" not in r["given"])})
     return {"columns": columns, "entries": entries, "workers": len({e["name"] for e in entries})}
 
 
@@ -283,15 +292,18 @@ def worked(key, row, days_in_month):
     if key == "wages":
         return f"ROUND({salary} ÷ {d} × {row['days']:g} days)"
     if key == "ot_pay":
-        return f"ROUND({s['e_basic'] + s['e_hra'] + s['e_conv']:,} basic wages ÷ {d} ÷ 8 × {row['ot']:g} OT hours)"
+        return f"ROUND({salary} total salary ÷ {d} ÷ 8 × {row['ot']:g} OT hours)"
     if key == "total":
         return f"{wages} basic wages + {s['gwr']:,} OT pay"
     if key == "esic":
         return f"ROUND({total} total wages × 0.75%)" if s["esic"] else "0: BASIC is above 21,000"
     if key == "lwf":
         return f"35: total wages {total} are above 15,500" if s["gross"] > 15500 else f"ROUND({total} × 0.2%)"
+    if key == "pf":
+        return f"ROUND({s['e_basic']:,} earned BASIC × 12%)"
     if key == "ded":
-        return f"{s['esic']:,} ESI + {s['lwf']:,} LWF + {s['adv']:,} advance + {s['int']:,} interest"
+        pf = f"{s['pf']:,} PF + " if "pf" in row.get("given", {}) else ""
+        return pf + f"{s['esic']:,} ESI + {s['lwf']:,} LWF + {s['adv']:,} advance + {s['int']:,} interest"
     return f"ROUND({total} total wages − {s['ded']:,} deductions)"
 
 
@@ -363,14 +375,14 @@ def _columns(compliance):
                ("e_basic", "BASIC", "=ROUND({basic}/$O$4*{days},0)"), ("e_hra", "HRA", "=ROUND(({basic}+{hra})/$O$4*{days},0)-{e_basic}"),
                ("e_conv", "Con", "=ROUND({conv}/$O$4*{days},0)"),
                # the compliance sheet has no full OT hours to work from, so its OT pay is written as a number
-               ("gwr", "GWR", "num" if compliance else "=ROUND(({e_basic}+{e_hra}+{e_conv})/$O$4/8*{ot},0)"),
-               ("gross", "TOTAL", "=SUM({e_basic}:{gwr})"), ("esic", "ESIC", "=IF({basic}<=21000,ROUND({gross}*0.75%,0),0)"),
+               ("gwr", "GWR", "num" if compliance else "=ROUND({total}/$O$4/8*{ot},0)"),
+               ("gross", "TOTAL", "=SUM({e_basic}:{gwr})"), ("pf", "EPFO DED.", "=ROUND({e_basic}*12%,0)"), ("esic", "ESIC", "=IF({basic}<=21000,ROUND({gross}*0.75%,0),0)"),
                ("lwf", "LWF", "=IF({gross}>15500,35,ROUND({gross}*0.2%,0))")]
     if compliance:
-        columns += [("ded", "TOTAL DED.", "={esic}+{lwf}")]
+        columns += [("ded", "TOTAL DED.", "={pf}+{esic}+{lwf}")]
     else:
         columns += [("adv", "ADV", "num"), ("int", "INT", "=IF({adv}>5000,ROUND(({adv}-5000)*2%,0),0)"),
-                    ("ded", "TOTAL DED.", "={esic}+{lwf}+{adv}+{int}")]
+                    ("ded", "TOTAL DED.", "={pf}+{esic}+{lwf}+{adv}+{int}")]
     return columns + [("net", "NET AMT.", "=ROUND({gross}-{ded},0)"), ("sign", "SIGN.", "text")]
 
 
@@ -381,7 +393,7 @@ def _values(row, number, days_in_month, compliance, doubled_ot):
     sums = pay(row, days_in_month, row["advance"])
     values.update(sums)
     if compliance:
-        values.update(ded=sums["esic"] + sums["lwf"], ot=sums["otamt"] if doubled_ot else row["ot"])
+        values.update(ded=sums["pf"] + sums["esic"] + sums["lwf"], ot=sums["otamt"] if doubled_ot else row["ot"])
         values["net"] = round_half_up(sums["gross"] - values["ded"])
     return values
 
@@ -408,6 +420,56 @@ def preview(days_in_month, rows, compliance=False, doubled_ot=True):
               ("SERVICE CHARGE", str(round_half_up(sums["gross"] * Decimal("0.06"))))]
     return {"headings": [c[1] for c in columns], "total": total, "footer": footer,
             "rows": [[_shown(k, v.get(k, "")) for k in keys] for v in lines]}
+
+
+BILL_FIGURES = ("wages", "esi_base", "lwf")
+
+
+def read_bill_figures(data, filename=""):
+    """A salary or compliance sheet -> {wages, esi_base, lwf, service, month} for the invoice. Results saved in the
+    file (Excel saves them, and hand edits with them) win; a file never opened in Excel still holds formulas only, so
+    the totals this app stored in it are used."""
+    from openpyxl import load_workbook
+    try:
+        if sum(i.file_size for i in zipfile.ZipFile(io.BytesIO(data)).infolist()) > MAX_UNPACKED:
+            raise ValueError("That Excel file is too big.")
+        shown = load_workbook(io.BytesIO(data), data_only=True)
+        typed = load_workbook(io.BytesIO(data))
+    except ValueError:
+        raise
+    except Exception:
+        raise ValueError("That file could not be opened. Choose an Excel file ending in .xlsx.")
+    wrong = "That is not a salary or compliance sheet from this app: it needs NAME, TOTAL and LWF columns."
+    sheet = shown.worksheets[0]
+    if sheet.max_row > MAX_ROWS:
+        raise ValueError(f"The sheet has more than {MAX_ROWS} rows.")
+    grid = [list(r) for r in sheet.iter_rows(values_only=True)]
+    for top, line in enumerate(grid):
+        heads = [norm(v) for v in line]
+        if "NAME" in heads and "LWF" in heads and "TOTAL" in heads:
+            break
+    else:
+        raise ValueError(wrong)
+    name, lwf = heads.index("NAME"), heads.index("LWF")
+    total = len(heads) - 1 - heads[::-1].index("TOTAL")   # the earned TOTAL, not the monthly one
+    end = next((n for n in range(top + 1, len(grid)) if norm(grid[n][name]) == "TOTAL"), None)
+    esi_row = next((r for r in grid[end or top:] if any(norm(v) == "ESI AMT" for v in r)), None)
+    if end is None or esi_row is None:
+        raise ValueError("The sheet needs its TOTAL row and the ESI AMT line under it.")
+    found = {"wages": grid[end][total], "esi_base": esi_row[total], "lwf": grid[end][lwf]}
+    if not all(isinstance(v, (int, float)) for v in found.values()):
+        stored = {x.name: x.value for x in shown.custom_doc_props.props}
+        found = {k: stored.get("bill_" + k) for k in BILL_FIGURES}
+        if not all(isinstance(v, (int, float)) for v in found.values()):
+            raise ValueError("The totals in this file are not worked out yet. Open it in Excel, press Save, and "
+                             "upload it again.")
+    service = ""
+    for line in typed.worksheets[0].iter_rows():
+        if any(norm(c.value) == "SERVICE CHARGE" for c in line):
+            rate = next((m[1] for c in line for m in [re.search(r"\*\s*(\d+(?:\.\d+)?)%", str(c.value))] if m), "")
+            service = rate
+    return dict({k: round_half_up(str(v)) for k, v in found.items()}, service=service,
+                month=find_month([v for r in grid[:top] for v in r if isinstance(v, str)] + [filename]))
 
 
 def salary_xlsx(headings, days_in_month, rows, compliance=False, doubled_ot=True):
@@ -473,4 +535,8 @@ def salary_xlsx(headings, days_in_month, rows, compliance=False, doubled_ot=True
     sheet.freeze_panes = "D6"
     sheet.page_setup.orientation, sheet.page_setup.fitToWidth, sheet.page_setup.fitToHeight = "landscape", 1, 0
     sheet.sheet_properties.pageSetUpPr.fitToPage = True
+    from openpyxl.packaging.custom import IntProperty
+    lines = [_values(row, n, days_in_month, compliance, doubled_ot) for n, row in enumerate(rows, 1)]
+    for key, column in zip(BILL_FIGURES, ("gross", "wages", "lwf")):   # for the invoice, if never saved in Excel
+        book.custom_doc_props.append(IntProperty(name="bill_" + key, value=int(sum(v[column] for v in lines))))
     return _save(book)
